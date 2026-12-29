@@ -171,3 +171,21 @@ it.effect('a law may say that something is always told', () => {
   })
   return gives(machine.prove(lamp), 'Off on Flip -> On + Tell\nOn on Flip -> Off + Tell')
 })
+it.effect('a time may come from outside, and only that may change', () => {
+  const alive = machine.make({
+    state: Schema.TaggedUnion({ Off: {}, On: { until: machine.Due } }),
+    event: Schema.TaggedUnion({ Heard: { until: machine.Due }, Late: {} }),
+    job: Schema.TaggedUnion({}),
+    start: { _tag: 'Off' },
+    on: (s, e) => {
+      if (e._tag === 'Heard') return { _tag: 'On', until: e.until }
+      return s._tag === 'On' ? { _tag: 'Off' } : s
+    },
+    due: (s) => (s._tag === 'On' ? [[s.until, { _tag: 'Late' }]] : []),
+    ignores: (s) => (s._tag === 'On' ? [] : ['Late']),
+    breaks: { LateIsOff: ({ e, to }) => e._tag === 'Late' && to._tag === 'On' },
+  })
+  const moves =
+    'Off on Heard @due -> On @due\nOn @due on Heard @due -> On @due\nOn @due on Late -> Off'
+  return gives(machine.prove(alive), moves)
+})

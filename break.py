@@ -75,6 +75,20 @@ const m = machine.make({ state: Schema.TaggedUnion({ None: {}, All: four }), eve
 })
 it.effect('it', () => machine.prove(m))
 '''
+SEVEN = MACHINE + r'''/** Seven turns at once: wrong only when two that come are both between two that are there, the one before the other. */
+const m = machine.make({ state: Schema.TaggedUnion({ None: {}, All: { a: machine.Turn, b: machine.Turn, c: machine.Turn } }),
+  event: Schema.TaggedUnion({ Set: { a: machine.Turn, b: machine.Turn, c: machine.Turn }, Heard: { w: machine.Turn, x: machine.Turn, y: machine.Turn, z: machine.Turn }, Clear: {} }), job: Schema.TaggedUnion({}),
+  start: { _tag: 'None' },
+  on: (s, e) => {
+    if (s._tag === 'None') return e._tag === 'Set' ? { ...e, _tag: 'All' } : s
+    if (e._tag === 'Clear') return { _tag: 'None' }
+    return e._tag === 'Heard' && machine.newer(e.y, s.a) && machine.newer(e.x, e.y) && machine.newer(s.b, e.x) && e.z === s.c && machine.newer(e.w, s.c) ? { _tag: 'None' } : s
+  },
+  ignores: (s) => (s._tag === 'None' ? ['Heard', 'Clear'] : ['Set', 'Heard']),
+  breaks: { OnlyClearClears: ({ from, e, to }) => from._tag === 'All' && e._tag === 'Heard' && to._tag === 'None' },
+})
+it.effect('it', () => machine.prove(m))
+'''
 TIC = MACHINE + r'''/** Two times that wake each other, so that it never gets to what it was told. */
 const m = machine.make({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: machine.Due }, Toc: { until: machine.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'Off' },
@@ -90,7 +104,7 @@ const m = machine.make({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: mach
 })
 it.effect('it', () => machine.prove(m))
 '''
-WHOLE = [('five ids at once', FIVE, 'it breaks OnlyItsOwnClears'), ('two times that wake each other', TIC, 'comes again at once')]
+WHOLE = [('five ids at once', FIVE, 'it breaks OnlyItsOwnClears'), ('two turns between two', SEVEN, 'it breaks OnlyClearClears'), ('two times that wake each other', TIC, 'comes again at once')]
 # These the compiler refuses.
 HAND = "import * as machine from '../src/index.ts'\nimport { draft } from './draft.ts'\nimport { order } from './order.ts'\nconst seat = machine.live(order, () => {})\nseat.hear({ _tag: 'Hold' })\nexport const held = machine.next(draft, draft.start, 0)\n"
 BY_HAND = [

@@ -2,6 +2,7 @@
 import * as Array from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
+import * as Order from 'effect/Order';
 import * as Record from 'effect/Record';
 import * as Schema from 'effect/Schema';
 import * as String from 'effect/String';
@@ -62,25 +63,67 @@ export const proof_of = (m) => {
     const job = type_of('a job', m.job);
     const due = (s) => m.due?.(s) ?? [];
     // A machine can only ask whether two ids are the same, and which of two turns is newer. So a state holds the first ids there
-    // are, and its turns have room before, between and after them for all that an event brings. That is every way there is.
+    // are, and turns with room between them; and an event is tried once for each place that what it holds can have beside
+    // those: the same as one of them, or between. That is every way there is.
     const letters = 'abcdefghijklmnopqrstuvwxyz';
-    const room = event.most('~') + 1;
-    const tried = {
-        ids: Array.makeBy(Math.max(2, state.most('#') + event.most('#')), (i) => letters[i] ?? `a${i}`),
-        turns: Array.range(1, Math.max(2, (state.most('~') + 1) * room - 1)),
+    const ids = Array.makeBy(state.most('#') + event.most('#') + 1, (i) => letters[i] ?? `a${i}`);
+    const room = 2 ** (event.most('~') + 1);
+    const top = (state.most('~') + 1) * room;
+    const places = (line) => {
+        const ends = [0, ...line, top];
+        return [...line, ...Array.zipWith(ends, Array.drop(ends, 1), (a, b) => (a + b) / 2)];
     };
     const rank = (word = '') => Number(String.slice(1)(word));
     const placed = (s) => {
         const words = state.words(s);
-        const ids = Array.dedupe(Array.filter(words, is_id));
+        const been = Array.dedupe(Array.filter(words, is_id));
         const turns = numbered('~', age)(words);
         return state.copy(s, (held, mark) => {
             if (mark === '#')
-                return tried.ids[ids.indexOf(`#${globalThis.String(held)}`)];
+                return ids[been.indexOf(`#${globalThis.String(held)}`)];
             return mark === '~' ? rank(turns[words.indexOf(`~${globalThis.String(held)}`)]) * room : held;
         });
     };
-    const events = event.all(tried, 5_000);
+    const beside = (words) => ({
+        ids: Array.map(Array.dedupe(Array.filter(words, is_id)), String.slice(1)),
+        turns: Array.sort(Array.map(Array.dedupe(Array.filter(words, is_turn)), rank), Order.Number),
+    });
+    const could = (word, { ids: had, turns }) => is_id(word)
+        ? Array.map([...had, ...Array.take(Array.difference(ids, had), 1)], (id) => `#${id}`)
+        : Array.map(places(turns), (turn) => `~${turn}`);
+    const holds = (word) => is_id(word) || is_turn(word);
+    /** The same event, holding these. */
+    const holding = (e, held) => {
+        let i = 0;
+        return event.copy(e, (is, mark) => {
+            if (mark !== '#' && mark !== '~')
+                return is;
+            const word = held[i++] ?? '';
+            return mark === '#' ? String.slice(1)(word) : rank(word);
+        });
+    };
+    const kinds = event.all({ ids: ['a'], turns: [1] }, 5_000);
+    const happens = new Map();
+    /** Every event there is, for a state that holds these. */
+    const events = (here) => {
+        const name = lines(Array.sort(Array.dedupe(Array.filter(here, holds)), Order.String));
+        const known = happens.get(name);
+        if (known !== undefined)
+            return known;
+        const all = [];
+        for (const e of kinds) {
+            let some = [[]];
+            for (const word of Array.filter(event.words(e), holds)) {
+                some = Array.flatMap(some, (held) => Array.map(could(word, beside([...here, ...held])), (one) => [...held, one]));
+                if (some.length > 20_000)
+                    refuse('an event can be more than 20000 things: too much at once');
+            }
+            for (const held of some)
+                all.push(holding(e, held));
+        }
+        happens.set(name, all);
+        return all;
+    };
     const laws = Record.toEntries(m.breaks);
     const seal = (held) => new Sealed(held, () => looks_at('what an id, a turn or a time holds'));
     const seals = new Map();
@@ -108,10 +151,14 @@ export const proof_of = (m) => {
         ...state.words(to),
         ...Array.flatMap(jobs, (one) => ['+', ...job.words(one)]),
     ];
-    /** Asked with what can not be looked into, again a minute later, and when all times are one: it has to say the same. */
+    /**
+     * Asked with what can not be looked into, again a minute later with other times in the event, and when all times are one:
+     * it has to say the same.
+     */
     const move = (from, e) => {
         const one = ask(from, e, 0, sealed);
-        const again = ask(from, e, 60_000, Sealed.open);
+        const other = event.copy(e, (held, mark) => (mark === '@' ? 1 : held));
+        const again = ask(from, other, 60_000, Sealed.open);
         const [on, then] = [event.words(e), lines(says(one))];
         if (then !== lines(says(again)) || then !== lines(says(ask(from, e, 0, stopped))))
             refuse(`on ${said(on)} ${said(state.words(from))} says something else when it is asked again`);
@@ -119,18 +166,14 @@ export const proof_of = (m) => {
         return { from, e, ...one, nothing, on, then };
     };
     const moves_on = (one) => lines(state.words(one.to)) !== lines(state.words(one.from));
-    /** Those where an id or a turn in the event makes no difference: with any other in its place it goes the same way. */
-    const for_any = (all) => {
-        const same = new Set();
-        for (let i = 0; i < Math.max(0, ...Array.map(all, ({ on }) => on.length)); i++) {
-            const marked = Array.filter(all, ({ on: { [i]: word = '' } }) => is_id(word) || is_turn(word));
-            const alike = Array.groupBy(marked, ({ on }) => lines(Array.map(on, (word, at) => (at === i ? '' : word))));
-            for (const some of Record.values(alike))
-                if (some.length > 1 && Array.every(some, ({ then }) => then === some[0].then))
-                    for (const one of some)
-                        same.add(one);
-        }
-        return same;
+    /** Whether an id or a turn in the event makes no difference: with any other in its place it goes the same way. */
+    const for_any = ({ from, e, on, then }) => {
+        const held = Array.filter(on, holds);
+        const here = state.words(from);
+        return Array.some(held, (word, i) => Array.every(could(word, beside([...here, ...held])), (other) => {
+            const instead = holding(e, Array.map(held, (was, at) => (at === i ? other : was)));
+            return lines(says(ask(from, instead, 0, sealed))) === then;
+        }));
     };
     /** Refuses what opens as something else than what it was when it was saved. */
     const comes_back = (type, one, name) => {
@@ -152,8 +195,7 @@ export const proof_of = (m) => {
                 return ask(at, e, number_of(now), Sealed.open).to;
             });
         }
-        const all = Array.map(events, (e) => move(s, e));
-        const any = for_any(all);
+        const all = Array.map(events(state.words(s)), (e) => move(s, e));
         for (const one of all) {
             const to = state.words(one.to);
             const on = `${here} on ${said(one.on)} -> ${said(to)}`;
@@ -164,7 +206,7 @@ export const proof_of = (m) => {
                 refuse(`it holds a time that never comes: ${on}`);
             for (const each of one.jobs)
                 comes_back(job, each, `the job ${said(job.words(each))}`);
-            if (moves_on(one) && any.has(one))
+            if (moves_on(one) && for_any(one))
                 refuse(`it goes the same way whichever id it says, so compare it or keep it: ${on}`);
         }
         const silent = Array.flatMap(all, ({ nothing, e }) => nothing ? [e._tag] : []);
@@ -179,10 +221,11 @@ export const proof_of = (m) => {
     };
     /** Every state, right or wrong, with as many ids and turns as there is room for. */
     const mistaken = () => {
-        const { ids, turns } = tried;
+        // The places of those that are there, then the first between them, and the first beside those.
+        const turns = Array.filter(Array.dedupe(Array.flatMap([room, room / 2, room / 4], (step) => Array.makeBy(top / step - 1, (i) => (i + 1) * step))), Number.isInteger);
         const fewer = (most) => ({
             ids: Array.take(ids, most),
-            turns: Array.filter(turns, (_, i) => i % Math.ceil(turns.length / most) === 0),
+            turns: Array.take(turns, most),
         });
         let few = Math.max(ids.length, turns.length);
         while (few > 2 && state.size(fewer(few)) > 20_000)
@@ -217,7 +260,7 @@ export const proof_of = (m) => {
     owed.holds(Array.flatMap(all, ({ jobs }) => jobs));
     const real = Array.filter(all, (one) => !one.nothing);
     const heard = new Set(Array.map(real, ({ e }) => event.kind(e)));
-    for (const e of events)
+    for (const e of events([]))
         if (!heard.has(event.kind(e)))
             refuse(`no state answers ${said(event.words(e))}`);
     const met = new Set();
