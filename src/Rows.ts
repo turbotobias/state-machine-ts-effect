@@ -20,7 +20,7 @@ type Said = ReadonlyArray<ReadonlyArray<unknown>>
 /** Runs all of them in one transaction, in order, and gives the rows of each. They are all about that table. */
 type Run = (table: Table, all: ReadonlyArray<Ask>) => Effect.Effect<Said, Down>
 /** Where rows are. */
-export class Rows extends Context.Service<Rows, { readonly run: Run }>()('nononono/Rows') {}
+export class Rows extends Context.Service<Rows, { readonly run: Run }>()('state-machine/Rows') {}
 
 /** All that is ever said to a database. */
 const sql_of = (t: Table) => ({

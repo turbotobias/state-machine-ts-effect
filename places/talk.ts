@@ -7,7 +7,7 @@ import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
 import * as String from 'effect/String'
 
-import { kept, Rows, Table } from '../no/Rows.ts'
+import { kept, Rows, Table } from '../src/Rows.ts'
 
 interface Row {
   readonly row: string

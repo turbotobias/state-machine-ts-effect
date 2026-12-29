@@ -80,24 +80,24 @@ export const typed = <A>(is: (held: unknown) => held is A, held: unknown): A =>
   is(held) ? held : refuse(`${String(held)} is not of the type that it has to be`)
 
 /** Says which one. In a machine it is the same as another, or not: `===`. */
-export interface Id extends Newtype.Newtype<'nononono/Id', string> {}
-export const Id = opaque<Id>('nononono/Id', Predicate.isString)
+export interface Id extends Newtype.Newtype<'state-machine/Id', string> {}
+export const Id = opaque<Id>('state-machine/Id', Predicate.isString)
 export const id = (text: string): Id => typed(Schema.is(Id), text)
 /** Only at the edges: a machine can not run an Effect. */
 export const text = (held: Id): Effect.Effect<string> =>
   Effect.sync(() => typed(Predicate.isString, Sealed.open(held)))
 
 /** Says which came first. In a machine it is newer than another, or not: `newer`. */
-export interface Turn extends Newtype.Newtype<'nononono/Turn', number> {}
-export const Turn = opaque<Turn>('nononono/Turn', whole)
+export interface Turn extends Newtype.Newtype<'state-machine/Turn', number> {}
+export const Turn = opaque<Turn>('state-machine/Turn', whole)
 export const turn = (n: number): Turn => typed(Schema.is(Turn), n)
 export const number_of = (held: Turn | Due): number => typed(whole, Sealed.open(held))
 export const newer = (a: Turn, b: Turn): boolean => number_of(a) > number_of(b)
 export const number = (held: Turn): Effect.Effect<number> => Effect.sync(() => number_of(held))
 
 /** A time it waits for. A machine keeps it and hands it on. */
-export interface Due extends Newtype.Newtype<'nononono/Due', number> {}
-export const Due = opaque<Due>('nononono/Due', whole)
+export interface Due extends Newtype.Newtype<'state-machine/Due', number> {}
+export const Due = opaque<Due>('state-machine/Due', whole)
 /** `ms` since 1970. */
 export const at = (ms: number): Due => typed(Schema.is(Due), ms)
 export const later = (a: Due, b: Due): Due => (number_of(a) < number_of(b) ? b : a)

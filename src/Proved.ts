@@ -94,7 +94,7 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       ? Effect.die(Wrong.make({ message: 'it has no `saved`, so it was not proved for that' }))
       : kept(table)
   /** Reads, moves and saves, again from the start when somebody else was first. */
-  const turn = Effect.fn('nononono.turn')(function* (id: string, e: Option.Option<E>) {
+  const turn = Effect.fn('machine.turn')(function* (id: string, e: Option.Option<E>) {
     yield* Effect.annotateCurrentSpan({ table })
     const { read, save } = yield* saved
     for (let one = 0; one < TRIES; one++) {
@@ -139,7 +139,7 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
      * What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send` whose
      * job should not wait for that.
      */
-    tick: Effect.fn('nononono.tick')(function* <X, R>(
+    tick: Effect.fn('machine.tick')(function* <X, R>(
       work: (id: string, job: J) => Effect.Effect<E | void, X, R>,
     ) {
       const { late, take, done } = yield* saved

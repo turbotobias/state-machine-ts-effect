@@ -1,0 +1,212 @@
+/** The proof: every event in every state there is, every law, and nothing left unsaid. */
+import * as Array from 'effect/Array';
+import * as Duration from 'effect/Duration';
+import * as Option from 'effect/Option';
+import * as Record from 'effect/Record';
+import * as Schema from 'effect/Schema';
+import * as String from 'effect/String';
+import { come_to, Due, looks_at, number_of, refuse, Sealed, typed, wrong_of } from './Machine.js';
+import { Table } from './Rows.js';
+import { is_id, is_turn, lines, renamed, said, same_ids, TRIED, type_of } from './Shape.js';
+/**
+ * Everything there is, from `starts` and on, the nearest first. `next` says what each leads to, or refuses it: then the
+ * steps that led there are told.
+ */
+export const explore = (starts, key, next) => {
+    const known = new Set();
+    const all = [];
+    const see = (node, way) => {
+        const name = key(node);
+        if (!known.has(name))
+            all.push({ node, way });
+        known.add(name);
+    };
+    for (const node of starts)
+        see(node, []);
+    for (const { node, way } of all) {
+        try {
+            for (const [step, to] of next(node))
+                see(to, [...way, step]);
+        }
+        catch (cause) {
+            const why = wrong_of(cause).message;
+            return refuse(way.length === 0 ? why : `${why}, after ${Array.join(way, '; ')}`);
+        }
+    }
+    return Array.map(all, ({ node }) => node);
+};
+/** Where a machine could learn, by itself, what it was not told. */
+const OUTSIDE = 'Date Temporal performance crypto fetch process document location navigator localStorage sessionStorage';
+/** What Blood's compiler refuses, taken away for as long as `run` takes: nothing else runs meanwhile. */
+export const alone = (run) => {
+    const take = (of, name) => {
+        const was = Object.getOwnPropertyDescriptor(of, name);
+        Reflect.defineProperty(of, name, { configurable: true, get: () => looks_at(name) });
+        return () => was === undefined ? Reflect.deleteProperty(of, name) : Reflect.defineProperty(of, name, was);
+    };
+    const names = String.split(OUTSIDE, ' ');
+    const back = [take(Math, 'random'), ...Array.map(names, (name) => take(globalThis, name))];
+    try {
+        return run();
+    }
+    finally {
+        for (const put of back)
+            put();
+    }
+};
+/** Tries every event in every state it can come to. Throws `Wrong`. What it leaves is all that a program needs. */
+export const proof_of = (m) => {
+    const state = type_of('a state', m.state, 100_000);
+    const event = type_of('an event', m.event, 5_000);
+    const job = type_of('a job', m.job);
+    const due = (s) => m.due?.(s) ?? [];
+    const events = event.all();
+    const laws = Record.toEntries(m.breaks);
+    const seals = new Map();
+    /** Nobody can look into it, and no time is the same as another. */
+    const sealed = (held, mark) => {
+        if (mark === '' || mark === '@')
+            return mark === '' ? held : new Sealed(held);
+        const one = seals.get(held) ?? new Sealed(held);
+        seals.set(held, one);
+        return one;
+    };
+    /** Every time is the same. */
+    const stopped = (held, mark) => (mark === '@' ? 0 : held);
+    const ask = (s, e, ms, each) => {
+        const jobs = [];
+        const plus = (time) => typed(Schema.is(Due), each(ms + Duration.toMillis(time), '@', ''));
+        const to = m.on(state.copy(s, each), event.copy(e, each), { plus }, jobs);
+        return {
+            to: state.copy(to, Sealed.open),
+            jobs: Array.map(jobs, (one) => job.copy(one, Sealed.open)),
+        };
+    };
+    /** What it becomes, and what it owes for that. */
+    const says = ({ to, jobs }) => [
+        ...state.words(to),
+        ...Array.flatMap(jobs, (one) => ['+', ...job.words(one)]),
+    ];
+    /** Asked with what can not be looked into, again a minute later, and when all times are one: it has to say the same. */
+    const move = (from, e) => {
+        const one = ask(from, e, 0, sealed);
+        const again = ask(from, e, 60_000, Sealed.open);
+        const [on, then] = [event.words(e), lines(says(one))];
+        if (then !== lines(says(again)) || then !== lines(says(ask(from, e, 0, stopped))))
+            refuse(`on ${said(on)} ${said(state.words(from))} says something else when it is asked again`);
+        const nothing = again.jobs.length === 0 && state.write(again.to) === state.write(from);
+        return { from, e, ...one, nothing, on, then };
+    };
+    const moves_on = (one) => lines(state.words(one.to)) !== lines(state.words(one.from));
+    /** Whether an id in the event makes no difference to what it does. */
+    const for_any = (one, all) => Array.some(one.on, (word, i) => {
+        if (!is_id(word) && !is_turn(word))
+            return false;
+        const rest = ({ on }) => lines(Array.remove(on, i));
+        const others = Array.filter(all, (it) => it.on[i] !== word && rest(it) === rest(one));
+        return others.length > 0 && Array.every(others, ({ then }) => then === one.then);
+    });
+    /** Refuses what opens as something else than what it was when it was saved. */
+    const comes_back = (type, one, name) => {
+        const same = (again) => type.kind(again) === type.kind(one) && type.write(again) === type.write(one);
+        if (!Option.exists(type.read(type.write(one)), same))
+            refuse(`${name} is saved as ${type.write(one)}, which opens as something else`);
+    };
+    /** Everything that has to be so in one state. Gives all that can come of it. */
+    const right = (s) => {
+        const here = said(state.words(s));
+        comes_back(state, s, here);
+        // It is `now`, and stays so: all that has come by then has to come to an end.
+        for (const [now] of due(s)) {
+            const been = new Set();
+            come_to(m, s, number_of(now), (at, e) => {
+                if (been.has(state.write(at)))
+                    refuse(`${here}: when its time comes it comes again at once, for ever`);
+                been.add(state.write(at));
+                return ask(at, e, number_of(now), Sealed.open).to;
+            });
+        }
+        const all = Array.map(events, (e) => move(s, e));
+        for (const one of all) {
+            const to = state.words(one.to);
+            const on = `${here} on ${said(one.on)} -> ${said(to)}`;
+            for (const [law, breaks] of laws)
+                if (breaks(one))
+                    refuse(`it breaks ${law}: ${on}`);
+            if (due(one.to).length !== Array.filter(to, (word) => word === '@due').length)
+                refuse(`it holds a time that never comes: ${on}`);
+            const held = [...state.words(s), ...one.on];
+            if (Math.max(Array.filter(held, is_id).length, Array.filter(held, is_turn).length) > TRIED)
+                refuse(`more ids at once than the ${TRIED} it is tried with: ${on}`);
+            for (const each of one.jobs)
+                comes_back(job, each, `the job ${said(job.words(each))}`);
+            if (moves_on(one) && for_any(one, all))
+                refuse(`it goes the same way whichever id it says, so compare it or keep it: ${on}`);
+        }
+        const silent = Array.flatMap(all, ({ nothing, e }) => nothing ? [e._tag] : []);
+        const claimed = m.ignores(s);
+        for (const one of Array.difference(silent, claimed))
+            refuse(`${here} does nothing on ${one}, and does not say so: answer it, or put it in \`ignores\``);
+        for (const one of Array.difference(claimed, silent))
+            refuse(`${here} says that it ignores ${one}, and it always answers that`);
+        if (m.ends?.(s) !== true && !Array.some(all, moves_on))
+            refuse(`nothing leaves ${here}: say so in \`ends\`, or let something`);
+        return all;
+    };
+    const table = m.saved?.table;
+    if (table !== undefined && !Schema.is(Table)(table))
+        return refuse(`a table is named with a to z and _, and not ${table}`);
+    /** Everything that was ever written has to open. Gives it, and refuses what can be written and is not in it. */
+    const saved = (type, was = [], can) => {
+        const past = Array.map(was, (each) => {
+            // @effect-diagnostics-next-line globalJson:off It is plain JSON already.
+            const text = JSON.stringify(each);
+            return Option.getOrElse(type.read(text), () => refuse(`${text} was saved, and does not open any more: what was released may still be there`));
+        });
+        const known = new Set(Array.map(past, type.kind));
+        const holds = (all) => {
+            for (const one of all)
+                if (table !== undefined && !known.has(type.kind(one)))
+                    refuse(`it can ${can} ${type.write(one)}, which is not in \`saved\`: add it there`);
+        };
+        return { past, holds };
+    };
+    const rows = saved(state, m.saved?.states, 'be saved as');
+    const owed = saved(job, m.saved?.jobs, 'owe');
+    const all = [];
+    const states = explore([m.start, ...rows.past], (s) => lines(same_ids(state.words(s))), (s) => {
+        const moves = right(s);
+        all.push(...moves);
+        return Array.map(moves, (one) => [said(one.on), one.to]);
+    });
+    rows.holds(states);
+    owed.holds(Array.flatMap(all, ({ jobs }) => jobs));
+    const real = Array.filter(all, (one) => !one.nothing);
+    const heard = new Set(Array.map(real, ({ e }) => event.kind(e)));
+    for (const e of events)
+        if (!heard.has(event.kind(e)))
+            refuse(`no state answers ${said(event.words(e))}`);
+    const met = new Set();
+    for (const s of states)
+        state.words(s, (one) => met.add(one));
+    for (const one of state.cases)
+        if (!met.has(one))
+            refuse(`nothing leads to ${one.name}`);
+    // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
+    const mistakes = [
+        ...Array.map(state.all(), (to) => ({ to })),
+        ...Array.map(all, ({ jobs }) => ({ jobs })),
+    ];
+    for (const [law, breaks] of laws)
+        if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))
+            refuse(`nothing could break ${law}: it says nothing`);
+    const line = (one) => said(renamed([...state.words(one.from), 'on', ...one.on, '->', ...says(one)]));
+    return {
+        ask,
+        state,
+        job,
+        table,
+        kinds: new Set(Array.map(states, state.kind)),
+        moves: lines(Array.dedupe(Array.map(real, line))),
+    };
+};

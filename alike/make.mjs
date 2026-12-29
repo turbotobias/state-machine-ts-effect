@@ -5,7 +5,7 @@
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as fs from 'node:fs'
-import * as no from '../typescript/no/index.ts'
+import * as machine from '../src/index.ts'
 const [, , from, count, out] = process.argv
 let seed = 1
 const rnd = () => {
@@ -16,8 +16,14 @@ const pick = (n) => Math.floor(rnd() * n)
 const one = (xs) => xs[pick(xs.length)]
 const chance = (p) => rnd() < p
 
-const TS = { i: no.Id, t: no.Turn, d: no.Due, b: Schema.Boolean, k: Schema.Literals(['A', 'B']) }
-const BL = { i: 'no.Id', t: 'no.Turn', d: 'no.Due', b: 'bool', k: 'Kind' }
+const TS = {
+  i: machine.Id,
+  t: machine.Turn,
+  d: machine.Due,
+  b: Schema.Boolean,
+  k: Schema.Literals(['A', 'B']),
+}
+const BL = { i: 'machine.Id', t: 'machine.Turn', d: 'machine.Due', b: 'bool', k: 'Kind' }
 const fields = (kinds, max) => {
   const c = {}
   return Array.from({ length: pick(max + 1) }, () => {
@@ -128,7 +134,7 @@ const on = (m) => (s, e, now, jobs) => {
     (g.op === 'eq'
       ? get(g.a, s, e, now) === get(g.b, s, e, now)
       : g.op === 'newer'
-        ? no.newer(get(g.a, s, e, now), get(g.b, s, e, now))
+        ? machine.newer(get(g.a, s, e, now), get(g.b, s, e, now))
         : g.op === 'b'
           ? get(g.a, s, e, now)
           : get(g.a, s, e, now) === 'A') !== g.not
@@ -244,7 +250,7 @@ const plain = (m, n) => ({
   ...Object.fromEntries(m.E.find((e) => e.n === n).f.map((f) => [f.n, 'A'])),
 })
 const ts = (m) =>
-  no.prove({
+  machine.prove({
     state: union(m.S),
     event: union(m.E),
     job: union(m.J),
@@ -308,7 +314,7 @@ const blood = (m, name) => {
       const body = g ? `if ${cond} ${act(r.yes)} else ${act(r.no)}` : act(r.yes)
       arms.push(`            (${pat(s, 's', body)}, ${pat(e, 'e', body)}) => ${body},`)
     }
-  const any = { i: 'no.any', t: 'no.Turn.new(0)', k: '.A' }
+  const any = { i: 'machine.any', t: 'machine.Turn.new(0)', k: '.A' }
   const ev = (n) => {
     const e = m.E.find((x) => x.n === n)
     return '.' + n + (e.f.length ? ` { ${e.f.map((f) => `${f.n}: ${any[f.t]}`).join(', ')} }` : '')
@@ -362,14 +368,14 @@ ${en('Event', m.E, 'Copy, std.Show, std.Draw, std.Json')}
 ${en('Job', m.J, 'Copy, std.Show, std.Json')}
 @derive(Copy, std.Show, std.Draw)
 pub enum Law { ${m.laws.map((l) => l.n).join(', ')} }
-impl no.Machine<Event, Job, Law> for State {
+impl machine.Machine<Event, Job, Law> for State {
     fn start() -> Self { .S0 }
-    fn on(s: Self, e: Event, now: no.Now, mut jobs: Vec<Job>) -> Self {
+    fn on(s: Self, e: Event, now: machine.Now, mut jobs: Vec<Job>) -> Self {
         match (s, e) {
 ${arms.join('\n')}${arms.length === m.S.length * m.E.length ? '' : '\n            _ => s,'}
         }
     }
-    fn due(s: Self) -> Vec<(no.Due, Event)> { match s { ${dues.join('')}${m.S.every((c) => c.n in m.due) ? '' : '_ => [] '}} }
+    fn due(s: Self) -> Vec<(machine.Due, Event)> { match s { ${dues.join('')}${m.S.every((c) => c.n in m.due) ? '' : '_ => [] '}} }
     fn ignores(s: Self) -> Vec<Event> {
         match s {
 ${ign.join('\n')}${m.S.every((c) => c.n in m.ignores) ? '' : '\n            _ => [],'}
@@ -377,7 +383,7 @@ ${ign.join('\n')}${m.S.every((c) => c.n in m.ignores) ? '' : '\n            _ =>
     }
     fn breaks(law: Law, from: Self, e: Event, to: Self, jobs: Vec<Job>) -> bool { match law { ${laws.map((l) => `.${l.n} => ${l.c.map(cond).join(' && ')}`).join(', ')} } }
     fn ends(s: Self) -> bool { ${m.ends.length ? `s is ${m.ends.map((n) => '.' + n + (m.S.find((s) => s.n === n).f.length ? ' { .. }' : '')).join(' | ')}` : 'false'} }
-${m.saved ? `    fn saved() -> Option<no.Saved> { .Some(no.Saved { table: "kept", states: [${m.saved.states.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}], jobs: [${m.saved.jobs.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}] }) }\n` : ''}}
+${m.saved ? `    fn saved() -> Option<machine.Saved> { .Some(machine.Saved { table: "kept", states: [${m.saved.states.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}], jobs: [${m.saved.jobs.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}] }) }\n` : ''}}
 `
 }
 const said = []
@@ -425,13 +431,13 @@ for (let i = 0; names.length < Number(count); i++) {
 fs.writeFileSync(`${out}/said.txt`, said.map((s) => `@@${s}\n`).join(''))
 fs.writeFileSync(
   `${out}/mut/package.blood`,
-  'Package { name: "altered", entry: "altered.main", deps: [Dep { name: "no", source: .Path { path: "../no" } }] }\n',
+  'Package { name: "altered", entry: "altered.main", deps: [Dep { name: "machine", source: .Path { path: "../machine" } }] }\n',
 )
 fs.writeFileSync(
   `${out}/mut/main.blood`,
   `namespace altered
-fn say<S: no.Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json, E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Json, L: std.Show + std.Draw>(name: str) needs { std.sys.Stdio } {
-    let said = try { "PROVED \${no.prove<S, E, J, L>()?.moves()}" } catch { why => "REFUSED \${why}" }
+fn say<S: machine.Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json, E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Json, L: std.Show + std.Draw>(name: str) needs { std.sys.Stdio } {
+    let said = try { "PROVED \${machine.prove<S, E, J, L>()?.moves()}" } catch { why => "REFUSED \${why}" }
     std.sys.Stdio.eprintln("@@$name \${said}")
 }
 fn main() { provide { std.sys.Host } {

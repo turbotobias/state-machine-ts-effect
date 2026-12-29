@@ -1,0 +1,7 @@
+minimumReleaseAge: 10080
+strictDepBuilds: true
+onlyBuiltDependencies:
+  - esbuild
+# It only looks for its own binary, which the package for this machine has already.
+ignoredBuiltDependencies:
+  - workerd

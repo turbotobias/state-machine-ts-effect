@@ -1,0 +1,59 @@
+{
+  "name": "@turbotobias/state-machine-ts-effect",
+  "version": "0.1.0",
+  "description": "State machines in TypeScript, on Effect Schema, that cannot reach an unintended state: every event is tried in every state before one may run.",
+  "keywords": [
+    "cloudflare-d1",
+    "durable-objects",
+    "effect",
+    "effect-schema",
+    "model-checking",
+    "sqlite",
+    "state-machine",
+    "statechart",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "repository": "github:turbotobias/state-machine-ts-effect",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "check": "effect-tsgo tsrs --noEmit -p tsconfig.json && pnpm lint && oxfmt --check && node scripts/dist.mjs --check",
+    "lint": "OXLINT_TSGOLINT_PATH=node_modules/.bin/tsrs-lint TSRS_FAST=1 oxlint",
+    "test": "vitest run",
+    "dist": "node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "@effect/platform-node": "4.1.5",
+    "@effect/tsgo": "0.76.2",
+    "@effect/vitest": "4.1.5",
+    "@types/node": "26.6.5",
+    "effect": "4.1.5",
+    "miniflare": "5.20261210.1",
+    "oxfmt": "0.78.0",
+    "oxlint": "1.93.0",
+    "rolldown": "1.5.1",
+    "tsrs": "7.1.0-beta.tsrs5",
+    "vitest": "5.0.5"
+  },
+  "peerDependencies": {
+    "effect": "~4.1.5"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.25.0"
+}

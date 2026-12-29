@@ -9,12 +9,12 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import { order } from '../examples/order.ts'
-import * as no from '../no/index.ts'
+import * as machine from '../src/index.ts'
 import { said } from './talk.ts'
 
 /** It rings a moment after it is set. */
-const bell = no.prove({
-  state: Schema.TaggedUnion({ Quiet: {}, Set: { until: no.Due }, Rings: {}, Rung: {} }),
+const bell = machine.prove({
+  state: Schema.TaggedUnion({ Quiet: {}, Set: { until: machine.Due }, Rings: {}, Rung: {} }),
   event: Schema.TaggedUnion({ Set: {}, Come: {}, Heard: {} }),
   job: Schema.TaggedUnion({ Ring: {} }),
   start: { _tag: 'Quiet' },
@@ -69,7 +69,7 @@ const answer = Effect.fnUntraced(function* (url: URL) {
     case '/buy': {
       yield* orders.create(id)
       yield* orders.send(id, { _tag: 'Hold' })
-      return (yield* orders.send(id, { _tag: 'Pay', ask: no.id(`ask ${id}`) })).seat._tag
+      return (yield* orders.send(id, { _tag: 'Pay', ask: machine.id(`ask ${id}`) })).seat._tag
     }
     case '/seat':
       return (yield* orders.look(id)).seat._tag
@@ -91,7 +91,7 @@ const answer = Effect.fnUntraced(function* (url: URL) {
       return 'ticked'
   }
 })
-const respond = (url: string, rows: ReturnType<typeof no.sqlite>) =>
+const respond = (url: string, rows: ReturnType<typeof machine.sqlite>) =>
   answer(new URL(url)).pipe(
     Effect.catch((why) => Effect.succeed(`${why._tag} ${String(why)}`)),
     // @effect-diagnostics-next-line strictEffectProvide:off This is where a request comes in.
@@ -102,10 +102,10 @@ const respond = (url: string, rows: ReturnType<typeof no.sqlite>) =>
 
 export class Shop {
   readonly #sql: DurableObjectState['storage']['sql']
-  readonly #rows: ReturnType<typeof no.durable>
+  readonly #rows: ReturnType<typeof machine.durable>
   constructor(ctx: DurableObjectState) {
     this.#sql = ctx.storage.sql
-    this.#rows = no.durable(ctx.storage)
+    this.#rows = machine.durable(ctx.storage)
   }
   fetch(request: Request) {
     // As it is, and nobody wakes it by looking.
@@ -125,7 +125,7 @@ export default {
   fetch: (request: Request, env: Env) => {
     const shop = new URL(request.url).searchParams.get('shop')
     return shop === null
-      ? respond(request.url, no.d1(env.DB))
+      ? respond(request.url, machine.d1(env.DB))
       : env.SHOP.getByName(shop).fetch(request.url)
   },
 }

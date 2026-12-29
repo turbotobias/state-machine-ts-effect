@@ -39,9 +39,9 @@ const held = (mark: Mark, all: ReadonlyArray<unknown>): Shape => ({
   copy: (one, each, name) => each(one, mark, name),
 })
 const HELD: Readonly<Record<string, Shape>> = {
-  'nononono/Id': held('#', ['a', 'b', 'c', 'd']),
-  'nononono/Turn': held('~', [1, 2, 3, 4]),
-  'nononono/Due': held('@', [0]),
+  'state-machine/Id': held('#', ['a', 'b', 'c', 'd']),
+  'state-machine/Turn': held('~', [1, 2, 3, 4]),
+  'state-machine/Due': held('@', [0]),
 }
 const word = (is: SchemaAST.LiteralValue | null): Shape => ({
   ...held('', [is]),

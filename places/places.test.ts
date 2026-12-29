@@ -13,8 +13,8 @@ import { Miniflare } from 'miniflare'
 import { DatabaseSync } from 'node:sqlite'
 import { rolldown } from 'rolldown'
 
-import * as no from '../no/index.ts'
-import { kept, Table } from '../no/Rows.ts'
+import * as machine from '../src/index.ts'
+import { kept, Table } from '../src/Rows.ts'
 import { said, wanted } from './talk.ts'
 
 // @effect-diagnostics-next-line asyncFunction:off It is the bundler's own way.
@@ -98,7 +98,7 @@ it.effect('SQLite says what it has to, whatever is asked in whatever order', () 
           const [is, was] = [yield* said(seed), yield* wanted(seed)]
           expect(is).toBe(was)
           return is
-        }).pipe(Effect.provide(no.sqlite(new DatabaseSync(':memory:')))),
+        }).pipe(Effect.provide(machine.sqlite(new DatabaseSync(':memory:')))),
       in_turn,
     )
     // They were real conversations.
@@ -113,7 +113,7 @@ it.effect('what is on the disk is there for the next program', () =>
     yield* Effect.gen(function* () {
       const { save } = yield* kept(Table.make('m'))
       yield* gives(save('x', Option.none(), 'first', Option.some(5), ['a job']), true)
-    }).pipe(Effect.provide(no.sqlite(db)))
+    }).pipe(Effect.provide(machine.sqlite(db)))
     expect({ ...db.prepare('pragma synchronous').get() }).toEqual({ synchronous: 2 })
     expect({ ...db.prepare('pragma fullfsync').get() }).toEqual({ fullfsync: 1 })
     yield* Effect.gen(function* () {
@@ -122,7 +122,7 @@ it.effect('what is on the disk is there for the next program', () =>
       yield* gives(late(5, 60), Option.some({ id: 'x' }))
       yield* gives(take(0, 60), Option.some({ n: 1, id: 'x', job: 'a job' }))
       yield* gives(take(59, 119), Option.none())
-    }).pipe(Effect.provide(no.sqlite(new DatabaseSync(file))))
+    }).pipe(Effect.provide(machine.sqlite(new DatabaseSync(file))))
   }).pipe(Effect.provide(NodeFileSystem.layer)),
 )
 

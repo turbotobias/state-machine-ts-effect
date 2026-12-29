@@ -7,16 +7,16 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { DatabaseSync } from 'node:sqlite'
 
-import * as no from './index.ts'
+import * as machine from './index.ts'
 import { refuse } from './Machine.ts'
 import { explore } from './Prove.ts'
 
 /** Two things to do, each with a job whose answer comes back. The second one waits half a minute first. */
 const A = Schema.Literals(['No', 'Asked', 'Yes'])
-const B = Schema.TaggedUnion({ No: {}, Waits: { until: no.Due }, Asked: {}, Yes: {} })
+const B = Schema.TaggedUnion({ No: {}, Waits: { until: machine.Due }, Asked: {}, Yes: {} })
 const Told = Schema.TaggedUnion({ A: {}, B: {}, Late: {}, DidA: {}, DidB: {} })
 const Todo = Schema.TaggedUnion({ DoA: {}, DoB: {} })
-const pair = no.prove({
+const pair = machine.prove({
   state: Schema.Struct({ a: A, b: B }),
   event: Told,
   job: Todo,
@@ -102,7 +102,7 @@ const one_more = (w: World, one: Running) => {
   db.deserialize(w.file)
   const did = [...w.did]
   const said = [...one.said]
-  const stopped = no.Down.make({ cause: 'stopped' })
+  const stopped = machine.Down.make({ cause: 'stopped' })
   let at = 0
   const next = <X>(act: Effect.Effect<Said, X>) =>
     Effect.gen(function* () {
@@ -121,20 +121,24 @@ const one_more = (w: World, one: Running) => {
       }),
     ).pipe(Effect.as<typeof Told.Type>({ _tag: job._tag === 'DoA' ? 'DidA' : 'DidB' }))
   const program = Effect.gen(function* () {
-    const { run } = yield* no.Rows
-    const stops = no.Rows.of({ run: (table, all) => next(run(table, all)) })
-    const does: Effect.Effect<unknown, no.Down | no.Missing | no.Unknown | no.Undone, no.Rows> = {
+    const { run } = yield* machine.Rows
+    const stops = machine.Rows.of({ run: (table, all) => next(run(table, all)) })
+    const does: Effect.Effect<
+      unknown,
+      machine.Down | machine.Missing | machine.Unknown | machine.Undone,
+      machine.Rows
+    > = {
       'tells A': Pair.send('x', { _tag: 'A' }),
       'tells B': Pair.send('x', { _tag: 'B' }),
       ticks: Pair.tick(work),
     }[one.program]
-    yield* Effect.provideService(does, no.Rows, stops)
+    yield* Effect.provideService(does, machine.Rows, stops)
     return true
   })
   const ended = Effect.runSync(
     program.pipe(
       Effect.catch((why) => (why === stopped ? Effect.succeed(false) : Effect.die(why))),
-      Effect.provide(no.sqlite(db)),
+      Effect.provide(machine.sqlite(db)),
       Effect.provideService(Clock.Clock, at_time(w.now)),
     ),
   )
@@ -160,7 +164,7 @@ const afterwards = (w: World): string | undefined => {
   }
   const db = new DatabaseSync(':memory:')
   db.deserialize(c.file)
-  const { a, b } = Pair.look('x').pipe(Effect.provide(no.sqlite(db)), Effect.runSync)
+  const { a, b } = Pair.look('x').pipe(Effect.provide(machine.sqlite(db)), Effect.runSync)
   const jobs = db.prepare('select * from pairs_jobs').all()
   db.close()
   const told = (program: Program) =>
@@ -176,7 +180,7 @@ const afterwards = (w: World): string | undefined => {
 }
 const crowd = (programs: ReadonlyArray<Program>) => {
   const db = new DatabaseSync(':memory:')
-  Pair.create('x').pipe(Effect.provide(no.sqlite(db)), Effect.runSync)
+  Pair.create('x').pipe(Effect.provide(machine.sqlite(db)), Effect.runSync)
   const start = { kept: contents(db), file: db.serialize(), did: [], now: 0 }
   const all = explore<World>(
     [{ ...start, all: Array.map(programs, running) }],

@@ -5,7 +5,7 @@ import * as Option from 'effect/Option'
 import * as TestClock from 'effect/testing/TestClock'
 import { DatabaseSync } from 'node:sqlite'
 
-import * as no from '../no/index.ts'
+import * as machine from '../src/index.ts'
 import { order } from './order.ts'
 
 const orders = Effect.runSync(order)
@@ -41,7 +41,7 @@ it('nobody pays for nothing, and nobody sits for free', () => {
   `)
 })
 
-const memory = (db = new DatabaseSync(':memory:')) => no.sqlite(db)
+const memory = (db = new DatabaseSync(':memory:')) => machine.sqlite(db)
 /** That this gives that. */
 const gives = <A, X, R>(what: Effect.Effect<A, X, R>, wanted: unknown) =>
   Effect.map(what, (got) => expect(got).toEqual(wanted))
@@ -51,7 +51,7 @@ const bank = (asked: Array<string>) =>
   orders.tick((id, job) =>
     Effect.gen(function* () {
       if (job._tag !== 'Ask') return
-      const ask = yield* no.text(job.ask)
+      const ask = yield* machine.text(job.ask)
       asked.push(`${id} ${ask}`)
       return { _tag: 'Paid', receipt: job.ask } as const
     }),
@@ -64,7 +64,7 @@ it.effect('it is saved, and does what it owes', () =>
     yield* gives(orders.create('seat 1'), true)
     yield* gives(orders.create('seat 1'), false)
     yield* orders.send('seat 1', { _tag: 'Hold' })
-    yield* orders.send('seat 1', { _tag: 'Pay', ask: no.id('ask 1') })
+    yield* orders.send('seat 1', { _tag: 'Pay', ask: machine.id('ask 1') })
     const asked: Array<string> = []
     yield* bank(asked)
     yield* bank(asked)
@@ -96,7 +96,7 @@ it.effect('and where it is held, with nothing saved', () =>
     expect(seat.due).toEqual(Option.some(15 * 60_000))
     yield* TestClock.adjust(Duration.minutes(15))
     // Too late: it ran out first, and only then was it told.
-    const late = seat.hear({ _tag: 'Pay', ask: no.id('ask 1') })
+    const late = seat.hear({ _tag: 'Pay', ask: machine.id('ask 1') })
     yield* gives(late, [{ _tag: 'Say', why: 'NoSeat' }])
     expect(seat.state.seat._tag).toBe('Free')
   }),
@@ -113,16 +113,16 @@ it.effect('one that cannot be opened stops nothing else, and is told', () =>
       yield* orders.send('seat 1', { _tag: 'Hold' })
       db.prepare("insert into orders_rows values ('bad', 0, ?, 0)").run(text)
       db.prepare("insert into orders_jobs (id, job) values ('bad', ?), ('bad', 'x')").run(job)
-      yield* orders.send('seat 1', { _tag: 'Pay', ask: no.id('ask 1') })
+      yield* orders.send('seat 1', { _tag: 'Pay', ask: machine.id('ask 1') })
       const undone = yield* Effect.flip(bank([]))
       yield* gives(seat_of('seat 1'), 'Sold')
       return undone
     }).pipe(Effect.provide(memory(db)))
-    const why = no.Unknown.make({ text })
+    const why = machine.Unknown.make({ text })
     expect(told._tag === 'Undone' ? told.left : told).toEqual([
       { id: 'bad', what: 'its time has come', why },
       { id: 'bad', what: job, why },
-      { id: 'bad', what: 'x', why: no.Unknown.make({ text: 'x' }) },
+      { id: 'bad', what: 'x', why: machine.Unknown.make({ text: 'x' }) },
     ])
   }),
 )

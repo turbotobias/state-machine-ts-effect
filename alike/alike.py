@@ -2,6 +2,8 @@
 
     python3 alike.py [SEED] [HOW MANY]
 
+It needs Blood, and github.com/turbotobias/state-machine-blood in a folder beside this repository.
+
 A machine that is wrong in two ways may be refused for either: that is told, and is no fault.
 """
 import collections, os, re, shutil, subprocess, sys, tempfile
@@ -23,8 +25,8 @@ def sh(d, *cmd):
 
 
 with tempfile.TemporaryDirectory() as d:
-    shutil.copytree(HERE + '/../blood/no', d + '/no', ignore=shutil.ignore_patterns('*_tests.blood'))
-    open(d + '/workspace.blood', 'w').write('Workspace { members: ["no", "mut"] }\n')
+    shutil.copytree(HERE + '/../../state-machine-blood/machine', d + '/machine', ignore=shutil.ignore_patterns('*_tests.blood'))
+    open(d + '/workspace.blood', 'w').write('Workspace { members: ["machine", "mut"] }\n')
     sh(HERE, 'node', 'make.mjs', SEED, MANY, d)
     sh(d, 'blood', 'pkg', 'lock')
     sh(d, 'blood', 'build', 'mut', '-o', 'said')

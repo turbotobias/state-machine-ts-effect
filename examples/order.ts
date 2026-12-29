@@ -2,34 +2,34 @@
 import * as Array from 'effect/Array'
 import * as Schema from 'effect/Schema'
 
-import * as no from '../no/index.ts'
+import * as machine from '../src/index.ts'
 
-const Seat = Schema.TaggedUnion({ Free: {}, Held: { until: no.Due }, Sold: {} })
+const Seat = Schema.TaggedUnion({ Free: {}, Held: { until: machine.Due }, Sold: {} })
 const Charge = Schema.TaggedUnion({
   Unasked: {},
   /** The bank may already have the money, so only the bank ends it. */
-  Asked: { ask: no.Id, again: Schema.Boolean },
-  Taken: { receipt: no.Id },
+  Asked: { ask: machine.Id, again: Schema.Boolean },
+  Taken: { receipt: machine.Id },
 })
 export const Order = Schema.Struct({ seat: Seat, charge: Charge })
 export const Event = Schema.TaggedUnion({
   Hold: {},
   Leave: {},
-  Pay: { ask: no.Id },
-  Paid: { receipt: no.Id },
+  Pay: { ask: machine.Id },
+  Paid: { receipt: machine.Id },
   Refused: {},
   Late: {},
 })
 const Why = Schema.Literals(['AlreadyTaken', 'AlreadyPaid', 'OnItsWay', 'NoSeat'])
 export const Job = Schema.TaggedUnion({
-  Ask: { ask: no.Id },
-  GiveBack: { receipt: no.Id },
+  Ask: { ask: machine.Id },
+  GiveBack: { receipt: machine.Id },
   Say: { why: Why },
 })
 
 const start: typeof Order.Type = { seat: { _tag: 'Free' }, charge: { _tag: 'Unasked' } }
 
-export const order = no.prove({
+export const order = machine.prove({
   state: Order,
   event: Event,
   job: Job,

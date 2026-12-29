@@ -9,7 +9,7 @@ import * as Layer from 'effect/Layer'
 import { DatabaseSync } from 'node:sqlite'
 
 import { order } from '../examples/order.ts'
-import * as no from '../no/index.ts'
+import * as machine from '../src/index.ts'
 
 const [what = 'start', file = '', who = '', many = '0'] = process.argv.slice(2)
 
@@ -30,7 +30,7 @@ const Ahead = (ahead: number) =>
     }),
     Layer.effect(Clock.Clock),
   )
-const Rows = Layer.suspend(() => no.sqlite(new DatabaseSync(file)))
+const Rows = Layer.suspend(() => machine.sqlite(new DatabaseSync(file)))
 
 const shop = Effect.gen(function* () {
   const from = yield* Clock.monotonicTimeNanos
@@ -43,7 +43,7 @@ const shop = Effect.gen(function* () {
         yield* orders.create(id)
         yield* orders.send(id, { _tag: 'Hold' })
         yield* Console.log(`held ${id}`)
-        yield* orders.send(id, { _tag: 'Pay', ask: no.id(`ask-${id}`) })
+        yield* orders.send(id, { _tag: 'Pay', ask: machine.id(`ask-${id}`) })
         yield* Console.log(`paying ${id}`)
       }),
       { concurrency: 1, discard: true },
@@ -53,7 +53,7 @@ const shop = Effect.gen(function* () {
       .tick((id, job) =>
         Effect.gen(function* () {
           if (job._tag !== 'Ask') return
-          yield* Console.log(`asked ${id} ${yield* no.text(job.ask)}`)
+          yield* Console.log(`asked ${id} ${yield* machine.text(job.ask)}`)
           return { _tag: 'Paid', receipt: job.ask } as const
         }),
       )

@@ -6,13 +6,12 @@ import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 O, D = 'examples/order.ts', 'examples/draft.ts'
 MOVES = {O: ('examples/order.test.ts', 'nobody pays for nothing'), D: ('examples/draft.test.ts', 'the newest text')}
 LATE = "return charge._tag === 'Asked' ? { ...s, seat: hold() } : { ...s, seat: { _tag: 'Free' } }"
 PAY = "jobs.push({ _tag: 'Ask', ask: e.ask })"
 BANK = "charge._tag === 'Unasked' || charge.receipt !== e.receipt"
-WROTE = "if (s._tag === 'Saved' && !no.newer(e.turn, s.last)) return s"
+WROTE = "if (s._tag === 'Saved' && !machine.newer(e.turn, s.last)) return s"
 KEEP = "        jobs.push({ _tag: 'Keep' })\n"
 # file, what is wrong with it, what is changed, and a part of why it is refused.
 IN_A_MACHINE = [
@@ -30,9 +29,9 @@ IN_A_MACHINE = [
 (O,'a text in an event',[("  Refused: {},\n","  Refused: { why: Schema.String },\n")],'an event holds a number or a text'),
 (O,'a number with no end',[("charge: Charge })","charge: Charge, tries: Schema.Finite })"),("charge: { _tag: 'Unasked' } }\n","charge: { _tag: 'Unasked' }, tries: 0 }\n")],'a state has a check'),
 (O,'a key that may be missing',[("again: Schema.Boolean }","again: Schema.optionalKey(Schema.Boolean) }")],'may be missing'),
-(O,'two that look the same',[("receipt: no.Id },\n})\nexport const Order","receipt: Schema.Union([no.Id, Schema.Literal('none')]) },\n})\nexport const Order")],'look the same'),
+(O,'two that look the same',[("receipt: machine.Id },\n})\nexport const Order","receipt: Schema.Union([machine.Id, Schema.Literal('none')]) },\n})\nexport const Order")],'look the same'),
 (O,'an event that every state ignores',[("  Late: {},\n","  Late: {},\n  Unheard: {},\n"),("      case 'Refused':\n","      case 'Unheard':\n        return s\n      case 'Refused':\n"),("['Leave', 'Refused', 'Late']","['Leave', 'Refused', 'Late', 'Unheard']"),("['Paid', 'Refused', 'Late']","['Paid', 'Refused', 'Late', 'Unheard']"),("['Hold', 'Refused'] : ['Hold']","['Hold', 'Refused', 'Unheard'] : ['Hold', 'Unheard']")],'no state answers'),
-(D,'a state that opens as another',[("Saved: { last: no.Turn } })","Saved: { last: no.Turn, mark: Bad } })"),("export const Draft","const Bad = Schema.Boolean.pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.transform(() => true), encode: SchemaGetter.passthrough() }))\nexport const Draft"),("import * as no","import * as SchemaGetter from 'effect/SchemaGetter'\nimport * as no"),("last: e.turn }","last: e.turn, mark: e.turn !== e.turn }")],'opens as something else'),
+(D,'a state that opens as another',[("Saved: { last: machine.Turn } })","Saved: { last: machine.Turn, mark: Bad } })"),("export const Draft","const Bad = Schema.Boolean.pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.transform(() => true), encode: SchemaGetter.passthrough() }))\nexport const Draft"),("import * as machine","import * as SchemaGetter from 'effect/SchemaGetter'\nimport * as machine"),("last: e.turn }","last: e.turn, mark: e.turn !== e.turn }")],'opens as something else'),
 (O,'it comes again at once',[(LATE,"return charge._tag === 'Asked' ? s : { ...s, seat: { _tag: 'Free' } }")],'comes again at once'),
 (O,'a time that never comes',[("(seat._tag === 'Held' ? [[seat.until, { _tag: 'Late' }]] : [])","[]")],'holds a time that never comes'),
 (O,'a job forgotten',[("        "+PAY+"\n",'')],'+ Held @due Unasked on Pay #1 -> Held @due Asked #1'),
@@ -41,28 +40,28 @@ IN_A_MACHINE = [
 (D,'an older one wins',[(WROTE+'\n',''),(": ['Wrote']",": []")],'it breaks TheNewestStays'),
 (D,'an event forgotten in one state',[("return { _tag: 'Empty' }\n","return s\n")],'does not say so'),
 (D,'an event it says that it ignores, and answers',[("['Clear'] :","['Clear', 'Wrote'] :")],'it always answers that'),
-(D,'whichever id it says',[("Clear: {} })","Clear: { by: no.Id } })")],'whichever id it says'),
+(D,'whichever id it says',[("Clear: {} })","Clear: { by: machine.Id } })")],'whichever id it says'),
 # What Blood's compiler refuses, and TypeScript's can not.
 (O,'it reads the clock',[("        "+PAY,"        if (Date.now() % 2 === 0) return s\n        "+PAY)],'it looks at Date'),
 (O,'it reads a finer clock',[("        "+PAY,"        if (performance.now() % 2 < 1) return s\n        "+PAY)],'it looks at performance'),
 (O,'it throws dice',[("        "+PAY,"        if (Math.random() < 0.5) return s\n        "+PAY)],'it looks at random'),
 (O,'it reads a setting',[("        "+PAY,"        if (globalThis.process.pid % 2 === 0) return s\n        "+PAY)],'it looks at process'),
-(O,'it makes an id of its own',[("ask: e.ask, again:","ask: no.id(crypto.randomUUID()), again:")],'it looks at crypto'),
+(O,'it makes an id of its own',[("ask: e.ask, again:","ask: machine.id(crypto.randomUUID()), again:")],'it looks at crypto'),
 (O,'it reads an id',[("        "+PAY,"        if (`${e.ask}` === 'vip') return s\n        "+PAY)],'it looks at what an id'),
 (O,'it says which id is less',[("charge.ask === e.ask","charge.ask < e.ask")],'it looks at what an id'),
 (O,'it asks whether two times are the same',[(LATE,"return charge._tag === 'Asked' || seat.until === now.plus('15 minutes') ? { ...s, seat: hold() } : { ...s, seat: { _tag: 'Free' } }")],'says something else'),
 (O,'it remembers what it was told',[("const start:","let told = 0\nconst start:"),("        "+PAY,"        if (told++ % 2 === 1) return s\n        "+PAY)],'says something else'),
 (O,'it changes what it was given',[("        "+PAY,"        Object.assign(charge, { ask: e.ask })\n        "+PAY)],'it throws TypeError'),
-(O,'it does something else on an even minute',[(LATE,"return charge._tag === 'Asked' || no.later(seat.until, now.plus(0)) === seat.until ? { ...s, seat: hold() } : { ...s, seat: { _tag: 'Free' } }")],'says something else'),
+(O,'it does something else on an even minute',[(LATE,"return charge._tag === 'Asked' || machine.later(seat.until, now.plus(0)) === seat.until ? { ...s, seat: hold() } : { ...s, seat: { _tag: 'Free' } }")],'says something else'),
 ]
 MACHINE = r'''import * as Schema from 'effect/Schema'
 import * as Effect from 'effect/Effect'
 import { it } from '@effect/vitest'
-import * as no from '../no/index.ts'
+import * as machine from '../src/index.ts'
 '''
 FIVE = MACHINE + r'''/** Five ids at once: wrong only when all five differ, which four ids can not show. */
-const four = { a: no.Id, b: no.Id, c: no.Id, d: no.Id }
-const m = no.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: no.Id }, Clear: {} }), job: Schema.TaggedUnion({}),
+const four = { a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id }
+const m = machine.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: machine.Id }, Clear: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'None' },
   on: (s, e) => {
     if (s._tag === 'None') return e._tag === 'Set' ? { ...e, _tag: 'All' } : s
@@ -76,7 +75,7 @@ const m = no.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), event: 
 it.effect('it', () => m)
 '''
 TIC = MACHINE + r'''/** Two times that wake each other, so that it never gets to what it was told. */
-const m = no.prove({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due }, Toc: { until: no.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
+const m = machine.prove({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: machine.Due }, Toc: { until: machine.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'Off' },
   on: (s, e, now) => {
     if (s._tag === 'Off') return e._tag === 'Start' ? { _tag: 'Tic', until: now.plus('5 millis') } : s
@@ -101,8 +100,8 @@ BY_HAND = [
 ('an id from a text', "export const p = seat.hear({ _tag: 'Pay', ask: 'ask 1' })", 'not assignable'),
 ('a state changed', "seat.state.seat = { _tag: 'Free' }", 'read-only'),
 ]
-P, Q = 'no/Proved.ts', 'no/Rows.ts'
-A, B, C = 'no/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts'
+P, Q = 'src/Proved.ts', 'src/Rows.ts'
+A, B, C = 'src/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts'
 SAVE = "if (yield* save(id, was, text, due(at), Array.map(jobs, job.write))) return at"
 WORK = "          const what = yield* opened(job.read(text), text)\n"
 IN_SAVING = [
@@ -136,14 +135,13 @@ IN_SAVING = [
 
 
 def run(name, change, cmd):
-    d = os.path.join(TMP, re.sub('[^A-Za-z]+', '-', name), 'typescript')
-    shutil.copytree(HERE, d)
-    os.symlink(ROOT + '/node_modules', os.path.dirname(d) + '/node_modules')
-    for f in ('tsconfig.json', 'package.json'): shutil.copy(f'{ROOT}/{f}', os.path.dirname(d))
+    d = os.path.join(TMP, re.sub('[^A-Za-z]+', '-', name))
+    shutil.copytree(HERE, d, ignore=shutil.ignore_patterns('node_modules', '.git', 'dist'))
+    os.symlink(HERE + '/node_modules', d + '/node_modules')
     change(d)
-    r = subprocess.run([ROOT + '/node_modules/.bin/' + cmd[0], *cmd[1:]], cwd=d, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run([HERE + '/node_modules/.bin/' + cmd[0], *cmd[1:]], cwd=d, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     said = re.sub(r'\x1b\[[0-9;]*m', '', r.stdout + r.stderr)
-    shutil.rmtree(os.path.dirname(d))
+    shutil.rmtree(d)
     return name, r.returncode, said
 
 
