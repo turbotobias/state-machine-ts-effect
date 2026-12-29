@@ -1,6 +1,6 @@
 /**
  * Small machines made at random, many of them wrong on purpose. Each is judged here by the proof in TypeScript, and
- * written out for those in Blood and Swift: `node make.mjs SEED HOW-MANY FOLDER`. `alike.py` runs them and compares.
+ * written out for those in Blood, Rust and Swift: `node make.mjs SEED HOW-MANY FOLDER`. `alike.py` runs them and compares.
  */
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -489,9 +489,114 @@ ${m.laws.map((l) => `    case .${l.n}: ${l.c.map(test).join(' && ')}`).join('\n'
 ${m.saved ? `  static let saved = Saved(table: "kept", states: ${texts(m.saved.states)}, jobs: ${texts(m.saved.jobs)})\n` : ''}}
 `
 }
+const rust = (m) => {
+  const of = { i: 'Id', t: 'Turn', d: 'Due', b: 'bool', k: 'Kind' }
+  const list = (cs) =>
+    cs
+      .map(
+        (c) => c.n + (c.f.length ? ` { ${c.f.map((f) => `${f.n}: ${of[f.t]}`).join(', ')} }` : ''),
+      )
+      .join(', ')
+  const ref = (r) =>
+    'c' in r
+      ? typeof r.c === 'boolean'
+        ? String(r.c)
+        : 'Kind::' + r.c
+      : 'plus' in r
+        ? `now + Duration::from_millis(${r.plus})`
+        : `${r.v}_${r.n}.clone()`
+  const val = (of, b) =>
+    `${of}::${b.n} { ${Object.entries(b.f)
+      .map(([n, r]) => `${n}: ${ref(r)}`)
+      .join(', ')} }`
+  const act = (a) =>
+    `{ ${a.jobs.map((j) => `jobs.push(${val('Job', j)}); `).join('')}return ${a.to ? val('State', a.to) : 'self'} }`
+  const pat = (of, c, v) => `${of}::${c.n} { ${c.f.map((f) => `${f.n}: ${v}_${f.n}`).join(', ')} }`
+  const arms = m.S.flatMap((s) =>
+    m.E.flatMap((e) => {
+      const r = m.rules[s.n + e.n]
+      if (!r) return []
+      const g = r.if
+      const held = (r) => `${r.v}_${r.n}`
+      const test =
+        g &&
+        `${g.not ? '!' : ''}(${
+          g.op === 'eq'
+            ? `${held(g.a)} == ${held(g.b)}`
+            : g.op === 'newer'
+              ? `${held(g.a)} > ${held(g.b)}`
+              : g.op === 'b'
+                ? `*${held(g.a)}`
+                : `*${held(g.a)} == Kind::A`
+        })`
+      const body = g ? `{ if ${test} ${act(r.yes)} else ${act(r.no)} }` : act(r.yes)
+      return [`            (${pat('State', s, 's')}, ${pat('Event', e, 'e')}) => ${body}`]
+    }),
+  )
+  const any = { i: 'Id::new("any")', t: 'Turn::default()', k: 'Kind::A' }
+  const ev = (n) =>
+    `Event::${n} { ${m.E.find((x) => x.n === n)
+      .f.map((f) => `${f.n}: ${any[f.t]}`)
+      .join(', ')} }`
+  const some = (of, names) =>
+    names.length
+      ? `matches!(${of === 'Event' ? 'e' : 'self'}, ${names.map((n) => `${of}::${n} { .. }`).join(' | ')})`
+      : 'false'
+  const ign = Object.entries(m.ignores).map(([k, es]) => {
+    const [tag, ...rest] = k.split(' ')
+    const held = rest
+      .map((r) => r.split('='))
+      .map(([n, v]) => `${n}: ${n === 'b0' ? v : `Kind::${v}`}, `)
+    return `            State::${tag} { ${held.join('')}.. } => ${some('Event', es)},`
+  })
+  const test = (c) =>
+    c.k === 'to' || c.k === 'from'
+      ? `matches!(m.${c.k}, State::${c.n} { .. })`
+      : c.k === 'e'
+        ? `matches!(m.e, Event::${c.n} { .. })`
+        : `${c.k === 'job' ? '' : '!'}m.jobs.iter().any(|j| matches!(j, Job::${c.n} { .. }))`
+  const dues = Object.entries(m.due).map(
+    ([s, e]) => `            State::${s} { d0, .. } => vec![(*d0, ${ev(e.n)})],`,
+  )
+  const texts = (all) => `&[${all.map((one) => `r#"${JSON.stringify(one)}"#`).join(', ')}]`
+  const kind = '#[derive(Clone, Debug, PartialEq, Finite)]\npub enum'
+  return `use state_machine::*;
+${kind} Kind { A, B }
+${kind} State { ${list(m.S)} }
+${kind} Event { ${list(m.E)} }
+${kind} Job { ${list(m.J)} }
+#[machine]
+impl Machine for State {
+    type Event = Event;
+    type Job = Job;
+    const START: State = State::S0;
+    fn on(self, e: Event, now: Now, jobs: &mut Vec<Job>) -> State {
+        match (&self, &e) {
+${arms.join('\n')}
+            _ => self,
+        }
+    }
+    fn due(&self) -> Vec<(Due, Event)> {
+        match self {
+${dues.join('\n')}
+            _ => vec![],
+        }
+    }
+    fn ignores(&self, e: &Event) -> bool {
+        match self {
+${ign.join('\n')}
+            _ => false,
+        }
+    }
+    fn ends(&self) -> bool { ${some('State', m.ends)} }
+    const LAWS: &'static [Law<State>] = &[${m.laws.map((l) => `("${l.n}", |m| ${l.c.map(test).join(' && ')})`).join(', ')}];
+${m.saved ? `    const SAVED: Option<Saved> = Some(Saved { table: "kept", states: ${texts(m.saved.states)}, jobs: ${texts(m.saved.jobs)} });\n` : ''}}
+`
+}
 const said = []
 fs.mkdirSync(`${out}/mut`, { recursive: true })
 fs.mkdirSync(`${out}/swift`, { recursive: true })
+fs.mkdirSync(`${out}/rust`, { recursive: true })
 const names = []
 let tries = 0
 let refused = 0
@@ -532,6 +637,7 @@ for (let i = 0; names.length < Number(count); i++) {
   said.push(`${name} ${verdict}`)
   fs.writeFileSync(`${out}/mut/${name}.blood`, blood(m, name))
   fs.writeFileSync(`${out}/swift/${name}.swift`, swift(m, name))
+  fs.writeFileSync(`${out}/rust/${name}.rs`, rust(m))
 }
 fs.writeFileSync(`${out}/said.txt`, said.map((s) => `@@${s}\n`).join(''))
 fs.writeFileSync(
@@ -559,6 +665,22 @@ func say<M: Machine>(_ name: String, _: M.Type) {
   do { print("@@\\(name) PROVED \\(try M.check(file: ""))") } catch { print("@@\\(name) REFUSED \\(error)") }
 }
 ${names.map((n) => `say("${n}", ${n}.self)`).join('\n')}
+`,
+)
+fs.writeFileSync(
+  `${out}/rust/main.rs`,
+  `#![allow(warnings)]
+${names.map((n) => `mod ${n};`).join('\n')}
+fn say<M: state_machine::Machine>(name: &str) {
+    match state_machine::run::check::<M>() {
+        Ok(moves) => println!("@@{name} PROVED {moves}"),
+        Err(why) => println!("@@{name} REFUSED {why}"),
+    }
+}
+fn main() {
+    std::panic::set_hook(Box::new(|_| {}));
+${names.map((n) => `    say::<${n}::State>("${n}");`).join('\n')}
+}
 `,
 )
 console.log(tries, 'tried', kept)

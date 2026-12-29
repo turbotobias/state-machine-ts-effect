@@ -13,7 +13,7 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, Cloudflare Workers and the browser.
 
 ```bash
-pnpm add github:turbotobias/state-machine-ts-effect#v0.2.4
+pnpm add github:turbotobias/state-machine-ts-effect#v0.2.5
 ```
 
 A machine is its types and a few functions:
@@ -171,6 +171,7 @@ caught. It has run in Cloudflare’s local runtime, and not yet on Cloudflare it
 
 - [examples/order.ts](examples/order.ts): a seat, its hold and its payment, with a law for each way to lose money.
 - [places/worker.ts](places/worker.ts): a Worker with D1 and a Durable Object.
-- The same for [Swift](https://github.com/turbotobias/state-machine-swift) and
+- The same for [Swift](https://github.com/turbotobias/state-machine-swift),
+  [Rust](https://github.com/turbotobias/state-machine-rust) and
   [Blood](https://github.com/turbotobias/state-machine-blood), with the same tables.
 - [AGENTS.md](AGENTS.md): how to change this repository.

@@ -128,6 +128,7 @@ IN_SAVING = [
 ('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",A,'two tell it the same'),
 ('what was not proved happens',P,"if (!known(to.state)) ","if (!known(to.state) && now < 0) ",B,'what was not proved'),
 ('what has come is told after what happens',L,"told.reduce(tell, come_to(m, from, now, tell))","come_to(m, told.reduce(tell, from), now, tell)",B,'and where it is held'),
+('a move sees the jobs of the one before',L,"const own: Array<J> = []","const own = jobs.splice(0)",B,'a move sees only'),
 ('a page does not wake',L,"      alarm = undefined\n      move()\n","      alarm = undefined\n",V,'wakes by itself'),
 ('a page sleeps only once',L,"      alarm = undefined\n      move()\n","      move()\n",V,'a clock that was set back'),
 ('a page that has gone wakes',L,"asleep = true\n","asleep = false\n",V,'it is stopped'),

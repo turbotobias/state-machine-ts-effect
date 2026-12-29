@@ -108,7 +108,12 @@ export const next = <S, E, J>(
   m[SURE]?.()
   const jobs: Array<J> = []
   const plus = (time: Time) => at(now + ms_of(time))
-  const tell = (s: S, e: E) => m.on(s, e, { plus }, jobs)
+  const tell = (s: S, e: E) => {
+    const own: Array<J> = []
+    const to = m.on(s, e, { plus }, own)
+    jobs.push(...own)
+    return to
+  }
   const state = told.reduce(tell, come_to(m, from, now, tell))
   const first = first_due(m, state)
   return { state, jobs: jobs as ReadonlyArray<J>, due: first && number_of(first[0]) }

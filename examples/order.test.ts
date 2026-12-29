@@ -155,6 +155,38 @@ it.effect('what was not proved does not happen', () =>
   }).pipe(Effect.provide(memory())),
 )
 
+it('a move sees only its own jobs', () => {
+  // Two times that have come at once, and the later one empties the list.
+  const bells = machine.make({
+    state: Schema.TaggedUnion({
+      Off: {},
+      Both: { until: machine.Due },
+      Last: { until: machine.Due },
+    }),
+    event: Schema.TaggedUnion({ Start: {}, First: {}, Second: {} }),
+    job: Schema.TaggedUnion({ Ring: {}, Stop: {} }),
+    start: { _tag: 'Off' },
+    on: (s, e, now, jobs) => {
+      if (s._tag === 'Off' && e._tag === 'Start') return { _tag: 'Both', until: now.plus(1000) }
+      if (s._tag === 'Both' && e._tag === 'First') {
+        jobs.push({ _tag: 'Ring' })
+        return { _tag: 'Last', until: s.until }
+      }
+      if (s._tag !== 'Last' || e._tag !== 'Second') return s
+      jobs.length = 0
+      jobs.push({ _tag: 'Stop' })
+      return { _tag: 'Off' }
+    },
+    due: (s) =>
+      s._tag === 'Off' ? [] : [[s.until, { _tag: s._tag === 'Both' ? 'First' : 'Second' }]],
+    ignores: (s) =>
+      s._tag === 'Off' ? ['First', 'Second'] : ['Start', s._tag === 'Both' ? 'Second' : 'First'],
+    breaks: {},
+  })
+  const { state } = machine.next(bells, bells.start, 0, { _tag: 'Start' })
+  const { jobs } = machine.next(bells, state, 1000)
+  expect(jobs).toEqual([{ _tag: 'Ring' }, { _tag: 'Stop' }])
+})
 it.effect('a law may say that something is always told', () => {
   const both = Schema.TaggedUnion({ On: {}, Off: {} })
   const lamp = machine.make({

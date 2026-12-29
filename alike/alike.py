@@ -2,7 +2,8 @@
 
     python3 alike.py [SEED] [HOW MANY]
 
-It needs Blood and Swift, and state-machine-blood and state-machine-swift in folders beside this repository.
+It needs Blood, Rust and Swift, and state-machine-blood, state-machine-rust and state-machine-swift in folders beside
+this repository.
 
 A machine that is wrong in two ways may be refused for either: that is told, and is no fault.
 """
@@ -44,11 +45,27 @@ let package = Package(name: "alike", platforms: [.macOS(.v14)], targets: [
     return told(sh(d, 'swift', 'run', 'said').stdout)
 
 
-with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(2) as ex:
+def in_rust(d):
+    open(d + '/Cargo.toml', 'w').write(f'''[package]
+name = "said"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "said"
+path = "rust/main.rs"
+[dependencies]
+state-machine = {{ path = "{HERE}/../../state-machine-rust" }}
+[profile.dev]
+debug = 0
+''')
+    return told(sh(d, 'cargo', 'run', '-q').stdout)
+
+
+with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(3) as ex:
     d = os.path.realpath(d)
     sh(HERE, 'node', 'make.mjs', SEED, MANY, d)
     ts = told(open(d + '/said.txt').read())
-    others = {'Blood': ex.submit(in_blood, d), 'Swift': ex.submit(in_swift, d)}
+    others = {'Blood': ex.submit(in_blood, d), 'Rust': ex.submit(in_rust, d), 'Swift': ex.submit(in_swift, d)}
     others = {language: one.result() for language, one in others.items()}
 wrong = 0
 for language, them in others.items():
@@ -58,5 +75,5 @@ for language, them in others.items():
         wrong += not same
         if not same or why(a) != why(b): print('two reasons' if same else 'NOT THE SAME', name, f'\n    TypeScript  {a[:400]}\n    {language:10}  {b[:400]}')
 print(dict(collections.Counter(map(why, ts.values()))))
-print(f'{2 * len(ts) - wrong} of {2 * len(ts)} are judged the same')
+print(f'{3 * len(ts) - wrong} of {3 * len(ts)} are judged the same')
 sys.exit(wrong > 0)

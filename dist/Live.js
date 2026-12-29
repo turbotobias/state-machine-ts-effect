@@ -69,7 +69,12 @@ export const next = (m, from, now, ...told) => {
     m[SURE]?.();
     const jobs = [];
     const plus = (time) => at(now + ms_of(time));
-    const tell = (s, e) => m.on(s, e, { plus }, jobs);
+    const tell = (s, e) => {
+        const own = [];
+        const to = m.on(s, e, { plus }, own);
+        jobs.push(...own);
+        return to;
+    };
     const state = told.reduce(tell, come_to(m, from, now, tell));
     const first = first_due(m, state);
     return { state, jobs: jobs, due: first && number_of(first[0]) };
