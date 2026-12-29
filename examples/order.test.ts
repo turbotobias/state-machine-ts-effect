@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest'
+import * as Array from 'effect/Array'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -220,4 +221,29 @@ it.effect('a time may come from outside, and only that may change', () => {
   const moves =
     'Off on Heard @due -> On @due\nOn @due on Heard @due -> On @due\nOn @due on Late -> Off'
   return gives(machine.prove(alive), moves)
+})
+it.effect('a law may say which id and which turn a job has to name', () => {
+  const errand = machine.make({
+    state: Schema.TaggedUnion({ Fresh: {}, Sending: { id: machine.Id, turn: machine.Turn } }),
+    event: Schema.TaggedUnion({
+      Try: { id: machine.Id, turn: machine.Turn },
+      Settled: { id: machine.Id },
+    }),
+    job: Schema.TaggedUnion({ Send: { id: machine.Id, turn: machine.Turn } }),
+    start: { _tag: 'Fresh' },
+    on: (s, e, _now, jobs) => {
+      if (e._tag === 'Settled') return s._tag === 'Sending' && e.id === s.id ? { _tag: 'Fresh' } : s
+      if (s._tag === 'Sending' && (e.id !== s.id || !machine.newer(e.turn, s.turn))) return s
+      jobs.push({ _tag: 'Send', id: e.id, turn: e.turn })
+      return { _tag: 'Sending', id: e.id, turn: e.turn }
+    },
+    ignores: (s) => (s._tag === 'Fresh' ? ['Settled'] : ['Try', 'Settled']),
+    breaks: {
+      UnderAnother: ({ from, jobs }) =>
+        from._tag === 'Sending' && Array.some(jobs, (job) => job.id !== from.id),
+      Older: ({ from, jobs }) =>
+        from._tag === 'Sending' && Array.some(jobs, (job) => machine.newer(from.turn, job.turn)),
+    },
+  })
+  return machine.prove(errand)
 })

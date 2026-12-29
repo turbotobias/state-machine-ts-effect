@@ -166,10 +166,10 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
       ? Array.map([...had, ...Array.take(Array.difference(ids, had), 1)], (id) => `#${id}`)
       : Array.map(places(turns), (turn) => `~${turn}`)
   const holds = (word: string) => is_id(word) || is_turn(word)
-  /** The same event, holding these. */
-  const holding = (e: E, held: ReadonlyArray<string>): E => {
+  /** The same, holding these. */
+  const holding = <A>(type: Type<A>, one: A, held: ReadonlyArray<string>): A => {
     let i = 0
-    return event.copy(e, (is, mark) => {
+    return type.copy(one, (is, mark) => {
       if (mark !== '#' && mark !== '~') return is
       const word = held[i++] ?? ''
       return mark === '#' ? String.slice(1)(word) : rank(word)
@@ -191,7 +191,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
         )
         if (some.length > 20_000) refuse('an event can be more than 20000 things: too much at once')
       }
-      for (const held of some) all.push(holding(e, held))
+      for (const held of some) all.push(holding(event, e, held))
     }
     happens.set(name, all)
     return all
@@ -257,6 +257,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
     return Array.some(held, (word, i) =>
       Array.every(could(word, near), (other) => {
         const instead = holding(
+          event,
           e,
           Array.map(held, (was, at) => (at === i ? other : was)),
         )
@@ -373,13 +374,34 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   const asked = new Set<Shape>()
   for (const { jobs } of all) for (const one of jobs) job.words(one, (is) => asked.add(is))
   for (const one of job.cases) if (!asked.has(one)) refuse(`nothing asks for ${one.name}`)
-  // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
+  // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, one forgotten, or
+  // one that names another.
+  const another = (word: string) =>
+    is_id(word)
+      ? Array.take(
+          Array.filter(
+            Array.map(ids, (id) => `#${id}`),
+            (id) => id !== word,
+          ),
+          1,
+        )
+      : Array.map([room / 2, room, top - room / 2], (turn) => `~${turn}`)
+  const misnamed = (jobs: ReadonlyArray<J>) =>
+    Array.flatMap(jobs, (one, at) => {
+      const held = Array.filter(job.words(one), holds)
+      return Array.flatMap(held, (word, i) =>
+        Array.map(another(word), (other) => {
+          const instead = Array.map(held, (was, n) => (n === i ? other : was))
+          return Array.map(jobs, (same, n) => (n === at ? holding(job, one, instead) : same))
+        }),
+      )
+    })
   const owes = (jobs: ReadonlyArray<J>) =>
     lines(Array.flatMap(jobs, (one) => ['+', ...job.words(one)]))
   const owing = new Map(
     Array.flatMap(all, ({ jobs }) =>
       Array.map(
-        [jobs, ...Array.map(jobs, (_, at) => Array.remove(jobs, at))],
+        [jobs, ...Array.map(jobs, (_, at) => Array.remove(jobs, at)), ...misnamed(jobs)],
         (some) => [owes(some), some] as const,
       ),
     ),

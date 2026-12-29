@@ -114,7 +114,23 @@ const make = () => {
     if (chance(0.3)) c.push({ k: chance(0.5) ? 'job' : 'nojob', n: one(J).n })
     return c
   }
-  const laws = Array.from({ length: pick(3) }, (_, i) => ({ n: 'L' + i, c: conds() }))
+  // What a state holds, beside what an event, the next state or a job holds.
+  const pairs = () => {
+    const of = (cs, k, t) =>
+      cs.flatMap((c) => c.f.filter((f) => f.t === t).map((f) => ({ k, c, n: f.n })))
+    const t = one(['i', 't'])
+    const [mine, others] = [
+      of(S, 'from', t),
+      [...of(E, 'e', t), ...of(S, 'to', t), ...of(J, 'job', t), ...of(J, 'job', t)],
+    ]
+    if (mine.length === 0 || others.length === 0) return conds()
+    const pair = { k: 'pair', a: one(mine), b: one(others), op: t, not: chance(0.5) }
+    return chance(0.3) ? [pair, { k: 'e', n: one(E).n }] : [pair]
+  }
+  const laws = Array.from({ length: pick(3) }, (_, i) => ({
+    n: 'L' + i,
+    c: chance(0.5) ? pairs() : conds(),
+  }))
   return { S, E, J, rules, due, laws, ring }
 }
 
@@ -237,14 +253,23 @@ const union = (cs) =>
   Schema.TaggedUnion(
     Object.fromEntries(cs.map((c) => [c.n, Object.fromEntries(c.f.map((f) => [f.n, TS[f.t]]))])),
   )
+const pair_holds = ({ a, b, op, not }, m) =>
+  m.from._tag === a.c.n &&
+  (b.k === 'job' ? m.jobs : [m[b.k]]).some(
+    (is) =>
+      is._tag === b.c.n &&
+      (op === 'i' ? is[b.n] === m.from[a.n] : machine.newer(is[b.n], m.from[a.n])) !== not,
+  )
 const holds = (c, m) =>
-  c.k === 'to'
-    ? m.to._tag === c.n
-    : c.k === 'from'
-      ? m.from._tag === c.n
-      : c.k === 'e'
-        ? m.e._tag === c.n
-        : m.jobs.some((j) => j._tag === c.n) === (c.k === 'job')
+  c.k === 'pair'
+    ? pair_holds(c, m)
+    : c.k === 'to'
+      ? m.to._tag === c.n
+      : c.k === 'from'
+        ? m.from._tag === c.n
+        : c.k === 'e'
+          ? m.e._tag === c.n
+          : m.jobs.some((j) => j._tag === c.n) === (c.k === 'job')
 const plain = (m, n) => ({
   _tag: n,
   ...Object.fromEntries(m.E.find((e) => e.n === n).f.map((f) => [f.n, 'A'])),
@@ -334,6 +359,11 @@ const blood = (m, name) => {
     } => [${es.map(ev).join(', ')}],`
   })
   const cond = (c) => {
+    if (c.k === 'pair') {
+      const is = ({ c: of, n }, as) => `.${of.n} { ${n}: ${as}${of.f.length > 1 ? ', ..' : ''} }`
+      const both = `from is ${is(c.a, 'mine')} && ${c.b.k === 'job' ? 'j' : c.b.k} is ${is(c.b, 'other')} && ${c.not ? '!' : ''}(${c.op === 'i' ? 'other == mine' : 'other.newer(mine)'})`
+      return c.b.k === 'job' ? `jobs.any({ j => ${both} })` : `(${both})`
+    }
     const p = (cs) => '.' + c.n + (cs.find((x) => x.n === c.n).f.length ? ' { .. }' : '')
     return c.k === 'to'
       ? `(to is ${p(m.S)})`
@@ -444,10 +474,20 @@ const swift = (m, name) => {
     const held = f.map(({ n }) => (n in want ? (n === 'b0' ? want[n] : `.${want[n]}`) : '_'))
     return `    case .${tag}${f.length ? `(${held.join(', ')})` : ''}: [${es.map(ev).join(', ')}]`
   })
+  const pair = ({ a, b, op, not }) => {
+    const is = ({ c, n }, as) =>
+      `case .${c.n}(${c.f.map((f) => (f.n === n ? `let ${as}` : '_')).join(', ')})`
+    const both = `guard ${is(a, 'mine')} = move.from, ${is(b, 'other')} = ${b.k === 'job' ? 'job' : `move.${b.k}`} else { return false }; return ${not ? '!' : ''}(other ${op === 'i' ? '==' : '>'} mine)`
+    return b.k === 'job'
+      ? `move.jobs.contains { job -> Bool in ${both} }`
+      : `({ () -> Bool in ${both} }())`
+  }
   const test = (c) =>
-    c.k === 'to' || c.k === 'from' || c.k === 'e'
-      ? `move.${c.k}.is("${c.n}")`
-      : `${c.k === 'job' ? '' : '!'}move.jobs.contains { $0.is("${c.n}") }`
+    c.k === 'pair'
+      ? pair(c)
+      : c.k === 'to' || c.k === 'from' || c.k === 'e'
+        ? `move.${c.k}.is("${c.n}")`
+        : `${c.k === 'job' ? '' : '!'}move.jobs.contains { $0.is("${c.n}") }`
   const dues = Object.entries(m.due).map(([s, e]) => {
     const f = m.S.find((x) => x.n === s).f
     return `    case .${s}(${f.map((x) => (x.n === 'd0' ? 'let d0' : '_')).join(', ')}): [(d0, ${ev(e.n)})]`
@@ -549,12 +589,20 @@ const rust = (m) => {
       .map(([n, v]) => `${n}: ${n === 'b0' ? v : `Kind::${v}`}, `)
     return `            State::${tag} { ${held.join('')}.. } => ${some('Event', es)},`
   })
+  const pair = ({ a, b, op, not }) => {
+    const is = (type, { c, n }, as) => `${type}::${c.n} { ${n}: ${as}, .. }`
+    const both = (it) =>
+      `matches!((m.from, ${it}), (${is('State', a, 'mine')}, ${is(b.k === 'job' ? 'Job' : b.k === 'e' ? 'Event' : 'State', b, 'other')}) if ${not ? '!' : ''}(other ${op === 'i' ? '==' : '>'} mine))`
+    return b.k === 'job' ? `m.jobs.iter().any(|j| ${both('j')})` : both(`m.${b.k}`)
+  }
   const test = (c) =>
-    c.k === 'to' || c.k === 'from'
-      ? `matches!(m.${c.k}, State::${c.n} { .. })`
-      : c.k === 'e'
-        ? `matches!(m.e, Event::${c.n} { .. })`
-        : `${c.k === 'job' ? '' : '!'}m.jobs.iter().any(|j| matches!(j, Job::${c.n} { .. }))`
+    c.k === 'pair'
+      ? pair(c)
+      : c.k === 'to' || c.k === 'from'
+        ? `matches!(m.${c.k}, State::${c.n} { .. })`
+        : c.k === 'e'
+          ? `matches!(m.e, Event::${c.n} { .. })`
+          : `${c.k === 'job' ? '' : '!'}m.jobs.iter().any(|j| matches!(j, Job::${c.n} { .. }))`
   const dues = Object.entries(m.due).map(
     ([s, e]) => `            State::${s} { d0, .. } => vec![(*d0, ${ev(e.n)})],`,
   )

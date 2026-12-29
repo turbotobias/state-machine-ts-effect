@@ -146,10 +146,10 @@ export const proof_of = (m) => {
         ? Array.map([...had, ...Array.take(Array.difference(ids, had), 1)], (id) => `#${id}`)
         : Array.map(places(turns), (turn) => `~${turn}`);
     const holds = (word) => is_id(word) || is_turn(word);
-    /** The same event, holding these. */
-    const holding = (e, held) => {
+    /** The same, holding these. */
+    const holding = (type, one, held) => {
         let i = 0;
-        return event.copy(e, (is, mark) => {
+        return type.copy(one, (is, mark) => {
             if (mark !== '#' && mark !== '~')
                 return is;
             const word = held[i++] ?? '';
@@ -173,7 +173,7 @@ export const proof_of = (m) => {
                     refuse('an event can be more than 20000 things: too much at once');
             }
             for (const held of some)
-                all.push(holding(e, held));
+                all.push(holding(event, e, held));
         }
         happens.set(name, all);
         return all;
@@ -236,7 +236,7 @@ export const proof_of = (m) => {
         const held = Array.filter(on, holds);
         const near = beside([...words(from), ...held]);
         return Array.some(held, (word, i) => Array.every(could(word, near), (other) => {
-            const instead = holding(e, Array.map(held, (was, at) => (at === i ? other : was)));
+            const instead = holding(event, e, Array.map(held, (was, at) => (at === i ? other : was)));
             return lines(says(ask(hidden(from), event.copy(instead, sealed), 0, sealed))) === then;
         }));
     };
@@ -341,9 +341,20 @@ export const proof_of = (m) => {
     for (const one of job.cases)
         if (!asked.has(one))
             refuse(`nothing asks for ${one.name}`);
-    // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
+    // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, one forgotten, or
+    // one that names another.
+    const another = (word) => is_id(word)
+        ? Array.take(Array.filter(Array.map(ids, (id) => `#${id}`), (id) => id !== word), 1)
+        : Array.map([room / 2, room, top - room / 2], (turn) => `~${turn}`);
+    const misnamed = (jobs) => Array.flatMap(jobs, (one, at) => {
+        const held = Array.filter(job.words(one), holds);
+        return Array.flatMap(held, (word, i) => Array.map(another(word), (other) => {
+            const instead = Array.map(held, (was, n) => (n === i ? other : was));
+            return Array.map(jobs, (same, n) => (n === at ? holding(job, one, instead) : same));
+        }));
+    });
     const owes = (jobs) => lines(Array.flatMap(jobs, (one) => ['+', ...job.words(one)]));
-    const owing = new Map(Array.flatMap(all, ({ jobs }) => Array.map([jobs, ...Array.map(jobs, (_, at) => Array.remove(jobs, at))], (some) => [owes(some), some])));
+    const owing = new Map(Array.flatMap(all, ({ jobs }) => Array.map([jobs, ...Array.map(jobs, (_, at) => Array.remove(jobs, at)), ...misnamed(jobs)], (some) => [owes(some), some])));
     const case_of = (of) => lines(Array.filter(of, (word) => !holds(word)));
     // The few lists of jobs first: what only they can break is not tried with every state there could be.
     const owed_by_some = [...owing.values()];
