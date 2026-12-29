@@ -16,6 +16,8 @@ It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, 
 pnpm add github:turbotobias/state-machine-ts-effect#v0.1.0
 ```
 
+A machine is its types and a few functions:
+
 ```ts
 /** An invitation: it runs out after a week, and nobody gets in late. */
 import * as Array from 'effect/Array'
