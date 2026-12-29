@@ -93,6 +93,17 @@ export const live = (m, work, { from = m.start, hands = HANDS } = {}) => {
     let asleep = false;
     let alarm;
     const watch = new Set();
+    /** One that throws stops nothing else, and whoever listens for errors hears it. */
+    const alone = (run) => {
+        try {
+            run();
+        }
+        catch (why) {
+            hands.wait(0, () => {
+                throw why;
+            });
+        }
+    };
     const set = (due) => {
         if (due === alarm?.due)
             return;
@@ -114,22 +125,14 @@ export const live = (m, work, { from = m.start, hands = HANDS } = {}) => {
         owed.push(...to.jobs);
         if (moved)
             for (const see of Array.from(watch))
-                see();
+                alone(see);
         // One that is told something while it does a job does that one first.
         if (working)
             return;
         working = true;
         while (owed.length > 0) {
-            try {
-                for (const job of owed.splice(0, 1))
-                    work(job);
-            }
-            catch (why) {
-                // It stops nothing else, and whoever listens for errors hears it.
-                queueMicrotask(() => {
-                    throw why;
-                });
-            }
+            for (const job of owed.splice(0, 1))
+                alone(() => work(job));
         }
         working = false;
     };

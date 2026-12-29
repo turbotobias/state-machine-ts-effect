@@ -132,6 +132,7 @@ IN_SAVING = [
 ('a page sleeps only once',L,"      alarm = undefined\n      move()\n","      move()\n",V,'a clock that was set back'),
 ('a page that has gone wakes',L,"asleep = true\n","asleep = false\n",V,'it is stopped'),
 ('a job inside a job comes first',L,"    if (working) return\n","",V,'jobs are done'),
+('one that throws stops the rest',L,"      hands.wait(0, () => {\n        throw why\n      })\n","      throw why\n",V,'one that throws stops nothing'),
 ('it is not proved where it runs',"src/Prove.ts","  return { ...m, [SURE]: prove_once }\n","  return prove_once.length === 0 ? m : m\n",B,'a wrong one does not run'),
 ('the proof goes to every page',"src/Prove.ts","if (process.env.NODE_ENV === 'production') return m\n","",'examples/page.test.ts','the proof is left out'),
 ('done before it is done',P,WORK,"          yield* done(n)\n"+WORK,A,'one tells it something'),

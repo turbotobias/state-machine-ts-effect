@@ -13,7 +13,7 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, Cloudflare Workers and the browser.
 
 ```bash
-pnpm add github:turbotobias/state-machine-ts-effect#v0.2.2
+pnpm add github:turbotobias/state-machine-ts-effect#v0.2.3
 ```
 
 A machine is its types and a few functions:

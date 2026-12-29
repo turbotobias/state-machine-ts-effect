@@ -144,6 +144,16 @@ export const live = <S, E, J>(
   let asleep = false
   let alarm: { readonly due: number; readonly stop: () => void } | undefined
   const watch = new Set<() => void>()
+  /** One that throws stops nothing else, and whoever listens for errors hears it. */
+  const alone = (run: () => void) => {
+    try {
+      run()
+    } catch (why) {
+      hands.wait(0, () => {
+        throw why
+      })
+    }
+  }
   const set = (due: number | undefined) => {
     if (due === alarm?.due) return
     alarm?.stop()
@@ -161,19 +171,12 @@ export const live = <S, E, J>(
     state = to.state
     set(to.due)
     owed.push(...to.jobs)
-    if (moved) for (const see of Array.from(watch)) see()
+    if (moved) for (const see of Array.from(watch)) alone(see)
     // One that is told something while it does a job does that one first.
     if (working) return
     working = true
     while (owed.length > 0) {
-      try {
-        for (const job of owed.splice(0, 1)) work(job)
-      } catch (why) {
-        // It stops nothing else, and whoever listens for errors hears it.
-        queueMicrotask(() => {
-          throw why
-        })
-      }
+      for (const job of owed.splice(0, 1)) alone(() => work(job))
     }
     working = false
   }

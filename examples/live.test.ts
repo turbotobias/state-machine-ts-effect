@@ -74,3 +74,23 @@ it('a clock that was set back is waited for again', () => {
   rings()
   expect([seat.state.seat._tag, waits]).toEqual(['Held', [15 * MINUTE, 15 * MINUTE]])
 })
+it('one that throws stops nothing else, and is heard', () => {
+  const { hands, go } = clock()
+  const did: Array<string> = []
+  const seat = machine.live(
+    order,
+    (job) => {
+      did.push(job._tag)
+      if (job._tag === 'Ask') throw new Error('no bank')
+    },
+    { hands },
+  )
+  seat.subscribe(() => {
+    throw new Error('no page')
+  })
+  seat.hear({ _tag: 'Hold' })
+  expect(() => go(0)).toThrow('no page')
+  seat.hear({ _tag: 'Pay', ask: machine.id('1') })
+  seat.hear({ _tag: 'Leave' })
+  expect(did).toEqual(['Ask', 'Say'])
+})
