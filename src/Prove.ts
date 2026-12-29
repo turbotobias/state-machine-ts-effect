@@ -63,11 +63,66 @@ export const alone = <A>(run: () => A): A => {
   }
 }
 
-/** One event in one state, and what comes of it. */
+/** One event in one state, and what comes of it: also in words. */
 interface Answer<S, E, J> extends Move<S, E, J> {
   readonly nothing: boolean
+  readonly moves: boolean
   readonly on: ReadonlyArray<string>
+  readonly says: ReadonlyArray<string>
   readonly then: string
+}
+/** Worked out the first time that it is asked for. */
+const once = <A, B>(run: (one: A) => B) => {
+  const known = new Map<A, { readonly is: B }>()
+  return (one: A): B => {
+    const kept = known.get(one) ?? { is: run(one) }
+    known.set(one, kept)
+    return kept.is
+  }
+}
+/** One of every kind, then a second of every kind, and so on: those of a kind far from each other. */
+const by_turns = <A>(all: ReadonlyArray<A>, kind: (one: A) => string) => {
+  const kinds = new Map<string, Array<A>>()
+  for (const one of all) {
+    const same = kinds.get(kind(one)) ?? []
+    same.push(one)
+    kinds.set(kind(one), same)
+  }
+  const rows = Array.map(Array.fromIterable(kinds.values()), (same) => {
+    const half = Math.ceil(same.length / 2)
+    return Array.map(same, (_, i) => same[i % 2 === 0 ? i / 2 : half + (i - 1) / 2])
+  })
+  const spread: Array<A> = []
+  const longest = Math.max(0, ...Array.map(rows, Array.length))
+  for (let i = 0; i < longest; i++)
+    for (const row of rows) {
+      const one = row[i]
+      if (one !== undefined) spread.push(one)
+    }
+  return spread
+}
+/** Whether `is` holds for some pair: the first of both are asked first. */
+const some_pair = <A, B>(
+  as: ReadonlyArray<A>,
+  bs: ReadonlyArray<B>,
+  is: (a: A, b: B) => boolean,
+) => {
+  for (let n = 0; n < Math.max(as.length, bs.length); n++) {
+    const [new_a, new_b] = [as[n], bs[n]]
+    if (new_b !== undefined)
+      for (let i = 0; i <= n; i++) {
+        const a = as[i]
+        if (a === undefined) break
+        if (is(a, new_b)) return true
+      }
+    if (new_a !== undefined)
+      for (let j = 0; j < n; j++) {
+        const b = bs[j]
+        if (b === undefined) break
+        if (is(new_a, b)) return true
+      }
+  }
+  return false
 }
 /** Tries every event in every state it can come to. Throws `Wrong`, or gives every move there is. */
 export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
@@ -155,14 +210,23 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   }
   /** Every time is the same. */
   const stopped: Each = (held, mark) => (mark === '@' ? 0 : held)
+  const words = once((s: S) => state.words(s))
+  const written = once(state.write)
+  /** With what can not be looked into. */
+  const [hidden, hides] = [
+    once((s: S) => state.copy(s, sealed)),
+    once((e: E) => event.copy(e, sealed)),
+  ]
+  const [still, stops] = [
+    once((s: S) => state.copy(s, stopped)),
+    once((e: E) => event.copy(e, stopped)),
+  ]
+  /** With other times in it. */
+  const later = once((e: E) => event.copy(e, (held, mark) => (mark === '@' ? 1 : held)))
   const ask = (s: S, e: E, ms: number, each: Each) => {
     const jobs: Array<J> = []
     const plus = (time: Time) => typed(is_due, each(number_of(at(ms + ms_of(time))), '@', ''))
-    const to = m.on(state.copy(s, each), event.copy(e, each), { plus }, jobs)
-    return {
-      to: state.copy(to, Sealed.open),
-      jobs: Array.map(jobs, (one) => job.copy(one, Sealed.open)),
-    }
+    return { to: m.on(s, e, { plus }, jobs), jobs }
   }
   /** What it becomes, and what it owes for that. */
   const says = ({ to, jobs }: { readonly to: S; readonly jobs: ReadonlyArray<J> }) => [
@@ -174,28 +238,29 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
    * it has to say the same.
    */
   const move = (from: S, e: E): Answer<S, E, J> => {
-    const one = ask(from, e, 0, sealed)
-    const other = event.copy(e, (held, mark) => (mark === '@' ? 1 : held))
-    const again = ask(from, other, 60_000, Sealed.open)
-    const [on, then] = [event.words(e), lines(says(one))]
-    if (then !== lines(says(again)) || then !== lines(says(ask(from, e, 0, stopped))))
-      refuse(`on ${said(on)} ${said(state.words(from))} says something else when it is asked again`)
-    const nothing = again.jobs.length === 0 && state.write(again.to) === state.write(from)
-    return { from, e, ...one, nothing, on, then }
+    const one = ask(hidden(from), hides(e), 0, sealed)
+    const again = ask(from, later(e), 60_000, Sealed.open)
+    const [on, is] = [event.words(e), says(one)]
+    const then = lines(is)
+    if (then !== lines(says(again)) || then !== lines(says(ask(still(from), stops(e), 0, stopped))))
+      refuse(`on ${said(on)} ${said(words(from))} says something else when it is asked again`)
+    const to = state.copy(one.to, Sealed.open)
+    const jobs = Array.map(one.jobs, (each) => job.copy(each, Sealed.open))
+    const moves = lines(words(from)) !== lines(state.words(to))
+    const nothing = !moves && jobs.length === 0 && state.write(again.to) === written(from)
+    return { from, e, to, jobs, nothing, moves, on, says: is, then }
   }
-  const moves_on = (one: Answer<S, E, J>) =>
-    lines(state.words(one.to)) !== lines(state.words(one.from))
   /** Whether an id or a turn in the event makes no difference: with any other in its place it goes the same way. */
   const for_any = ({ from, e, on, then }: Answer<S, E, J>) => {
     const held = Array.filter(on, holds)
-    const here = state.words(from)
+    const near = beside([...words(from), ...held])
     return Array.some(held, (word, i) =>
-      Array.every(could(word, beside([...here, ...held])), (other) => {
+      Array.every(could(word, near), (other) => {
         const instead = holding(
           e,
           Array.map(held, (was, at) => (at === i ? other : was)),
         )
-        return lines(says(ask(from, instead, 0, sealed))) === then
+        return lines(says(ask(hidden(from), event.copy(instead, sealed), 0, sealed))) === then
       }),
     )
   }
@@ -209,7 +274,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
 
   /** Everything that has to be so in one state. Gives all that can come of it. */
   const right = (s: S): ReadonlyArray<Answer<S, E, J>> => {
-    const here = said(state.words(s))
+    const here = said(words(s))
     comes_back(state, s, here)
     // It is `now`, and stays so: all that has come by then has to come to an end.
     for (const [now] of due(s)) {
@@ -218,10 +283,10 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
         if (been.has(state.write(at)))
           refuse(`${here}: when its time comes it comes again at once, for ever`)
         been.add(state.write(at))
-        return ask(at, e, number_of(now), Sealed.open).to
+        return state.copy(ask(at, e, number_of(now), Sealed.open).to, Sealed.open)
       })
     }
-    const all = Array.map(events(state.words(s)), (e) => move(s, e))
+    const all = Array.map(events(words(s)), (e) => move(s, e))
     for (const one of all) {
       const to = state.words(one.to)
       const on = `${here} on ${said(one.on)} -> ${said(to)}`
@@ -229,7 +294,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
       if (due(one.to).length !== Array.filter(to, (word) => word === '@due').length)
         refuse(`it holds a time that never comes: ${on}`)
       for (const each of one.jobs) comes_back(job, each, `the job ${said(job.words(each))}`)
-      if (moves_on(one) && for_any(one))
+      if (one.moves && for_any(one))
         refuse(`it goes the same way whichever id it says, so compare it or keep it: ${on}`)
     }
     const silent = Array.flatMap(all, ({ nothing, e }): ReadonlyArray<string> =>
@@ -242,7 +307,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
       )
     for (const one of Array.difference(claimed, silent))
       refuse(`${here} says that it ignores ${one}, and it always answers that`)
-    if (m.ends?.(s) !== true && !Array.some(all, moves_on))
+    if (m.ends?.(s) !== true && !Array.some(all, ({ moves }) => moves))
       refuse(`nothing leaves ${here}: say so in \`ends\`, or let something`)
     return all
   }
@@ -309,18 +374,29 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   for (const { jobs } of all) for (const one of jobs) job.words(one, (is) => asked.add(is))
   for (const one of job.cases) if (!asked.has(one)) refuse(`nothing asks for ${one.name}`)
   // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
-  const mistakes = [
-    ...Array.map(mistaken(), (to) => ({ to })),
-    ...Array.flatMap(all, ({ jobs }) => [
-      { jobs },
-      ...Array.map(jobs, (_, at) => ({ jobs: Array.remove(jobs, at) })),
-    ]),
-  ]
+  const owes = (jobs: ReadonlyArray<J>) =>
+    lines(Array.flatMap(jobs, (one) => ['+', ...job.words(one)]))
+  const owing = new Map(
+    Array.flatMap(all, ({ jobs }) =>
+      Array.map(
+        [jobs, ...Array.map(jobs, (_, at) => Array.remove(jobs, at))],
+        (some) => [owes(some), some] as const,
+      ),
+    ),
+  )
+  const case_of = (of: ReadonlyArray<string>) => lines(Array.filter(of, (word) => !holds(word)))
+  // The few lists of jobs first: what only they can break is not tried with every state there could be.
+  const owed_by_some = [...owing.values()]
+  const others = by_turns(mistaken(), (to) => case_of(state.words(to)))
+  const tried = by_turns(all, ({ from, on }) => case_of([...words(from), 'on', ...on]))
   for (const [law, breaks] of laws)
-    if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))
+    if (
+      !some_pair(owed_by_some, tried, (jobs, { from, e, to }) => breaks({ from, e, to, jobs })) &&
+      !some_pair(others, tried, (to, { from, e, jobs }) => breaks({ from, e, to, jobs }))
+    )
       refuse(`nothing could break ${law}: it says nothing`)
   const line = (one: Answer<S, E, J>) =>
-    said(renamed([...state.words(one.from), 'on', ...one.on, '->', ...says(one)]))
+    said(renamed([...words(one.from), 'on', ...one.on, '->', ...one.says]))
   return lines(Array.dedupe(Array.map(real, line)))
 }
 
