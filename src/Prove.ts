@@ -249,10 +249,13 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   const asked = new Set<Shape>()
   for (const { jobs } of all) for (const one of jobs) job.words(one, (is) => asked.add(is))
   for (const one of job.cases) if (!asked.has(one)) refuse(`nothing asks for ${one.name}`)
-  // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
+  // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
   const mistakes = [
     ...Array.map(mistaken(), (to) => ({ to })),
-    ...Array.map(all, ({ jobs }) => ({ jobs })),
+    ...Array.flatMap(all, ({ jobs }) => [
+      { jobs },
+      ...Array.map(jobs, (_, at) => ({ jobs: Array.remove(jobs, at) })),
+    ]),
   ]
   for (const [law, breaks] of laws)
     if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))

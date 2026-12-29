@@ -233,10 +233,13 @@ export const proof_of = (m) => {
     for (const one of job.cases)
         if (!asked.has(one))
             refuse(`nothing asks for ${one.name}`);
-    // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
+    // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
     const mistakes = [
         ...Array.map(mistaken(), (to) => ({ to })),
-        ...Array.map(all, ({ jobs }) => ({ jobs })),
+        ...Array.flatMap(all, ({ jobs }) => [
+            { jobs },
+            ...Array.map(jobs, (_, at) => ({ jobs: Array.remove(jobs, at) })),
+        ]),
     ];
     for (const [law, breaks] of laws)
         if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))

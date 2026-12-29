@@ -2,6 +2,7 @@ import { expect, it } from '@effect/vitest'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import * as TestClock from 'effect/testing/TestClock'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -153,3 +154,20 @@ it.effect('what was not proved does not happen', () =>
     expect(seat._tag).toBe('Held')
   }).pipe(Effect.provide(memory())),
 )
+
+it.effect('a law may say that something is always told', () => {
+  const both = Schema.TaggedUnion({ On: {}, Off: {} })
+  const lamp = machine.make({
+    state: both,
+    event: Schema.TaggedUnion({ Flip: {} }),
+    job: Schema.TaggedUnion({ Tell: {} }),
+    start: { _tag: 'Off' },
+    on: (s, _e, _now, jobs) => {
+      jobs.push({ _tag: 'Tell' })
+      return { _tag: s._tag === 'On' ? 'Off' : 'On' }
+    },
+    ignores: () => [],
+    breaks: { NobodyIsTold: ({ jobs }) => jobs.length === 0 },
+  })
+  return gives(machine.prove(lamp), 'Off on Flip -> On + Tell\nOn on Flip -> Off + Tell')
+})
