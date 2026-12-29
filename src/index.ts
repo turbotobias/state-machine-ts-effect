@@ -1,9 +1,18 @@
-export { at, Due, Id, id, later, machine, newer, number, text, Turn, turn } from './Machine.ts'
-export type { Machine, Move, Now, Saved } from './Machine.ts'
-export { Wrong } from './Shape.ts'
-export { Proved } from './Proved.ts'
-export type { Held } from './Proved.ts'
-export { Down, Missing, Rows, Undone, Unknown } from './Rows.ts'
-export type { Next, Owed, Row } from './Rows.ts'
-export { InMemory } from './Memory.ts'
-export { Tables } from './Tables.ts'
+export {
+  at,
+  Due,
+  Id,
+  id,
+  later,
+  machine,
+  newer,
+  number,
+  text,
+  Turn,
+  turn,
+  Wrong,
+} from './Machine.ts'
+export type { Machine, Move, Now } from './Machine.ts'
+export { Missing, prove, Undone, Unknown } from './Proved.ts'
+export type { Held, Proved } from './Proved.ts'
+export { d1, Down, durable, Rows, sqlite } from './Rows.ts'

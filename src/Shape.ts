@@ -1,7 +1,8 @@
 /** What a type can hold, read from its schema: every value of it, and each value in words. */
 import * as Array from 'effect/Array'
-import * as Option from 'effect/Option'
+import { flow } from 'effect/Function'
 import * as Number from 'effect/Number'
+import * as Option from 'effect/Option'
 import * as Order from 'effect/Order'
 import * as Predicate from 'effect/Predicate'
 import * as Record from 'effect/Record'
@@ -9,274 +10,199 @@ import * as Schema from 'effect/Schema'
 import type * as SchemaAST from 'effect/SchemaAST'
 import * as String from 'effect/String'
 
-import { Sealed } from './Machine.ts'
+import { refuse, Sealed, typed } from './Machine.ts'
 
-/** What is wrong with it, and the shortest way there. */
-export class Wrong extends Schema.TaggedError<Wrong, { readonly brand: unique symbol }>()('Wrong', {
-  why: Schema.String,
-}) {
-  override get message() {
-    return this.why
-  }
-}
-export const refuse = (why: string): never => {
-  throw Wrong.make({ why })
-}
-
-/** An id, a turn, a time. */
-type Mark = '#' | '~' | '@'
-export type Shape =
-  | { readonly _tag: 'Held'; readonly mark: Mark }
-  | { readonly _tag: 'Word'; readonly is: SchemaAST.LiteralValue | null }
-  | { readonly _tag: 'All'; readonly fields: ReadonlyArray<Field> }
-  | { readonly _tag: 'Any'; readonly of: ReadonlyArray<Shape> }
-interface Field {
+/** An id, a turn, a time; and any other word. */
+type Mark = '#' | '~' | '@' | ''
+/** Gives what to put in the place of what is there, in the field `name`. */
+export type Each = (held: unknown, mark: Mark, name: string) => unknown
+export interface Shape {
   readonly name: string
-  readonly of: Shape
+  /** What tells it from the others that it could be. */
+  readonly look: string
+  readonly size: number
+  readonly all: () => ReadonlyArray<unknown>
+  /** Every case there is in it. A yes or no is none. */
+  readonly cases: ReadonlyArray<Shape>
+  /** The same value, with `each` in place of every word, and nothing in it that can be changed. */
+  readonly copy: (held: unknown, each: Each, name: string, met: (one: Shape) => void) => unknown
 }
 
-const mark_of = (ast: SchemaAST.Declaration): Mark | undefined => {
-  switch (ast.annotations?.['identifier']) {
-    case 'nononono/Id':
-      return '#'
-    case 'nononono/Turn':
-      return '~'
-    case 'nononono/Due':
-      return '@'
-    default:
-      return undefined
+/** The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused. */
+export const TRIED = 4
+const held = (mark: Mark, all: ReadonlyArray<unknown>): Shape => ({
+  name: 'an id',
+  look: typeof all[0],
+  size: all.length,
+  all: () => all,
+  cases: [],
+  copy: (one, each, name) => each(one, mark, name),
+})
+const HELD: Readonly<Record<string, Shape>> = {
+  'nononono/Id': held('#', ['a', 'b', 'c', 'd']),
+  'nononono/Turn': held('~', [1, 2, 3, 4]),
+  'nononono/Due': held('@', [0]),
+}
+const word = (is: SchemaAST.LiteralValue | null): Shape => ({
+  ...held('', [is]),
+  name: globalThis.String(is),
+  look: `${typeof is} (${globalThis.String(is)})`,
+})
+
+const get = (one: unknown, name: string) =>
+  Predicate.hasProperty(one, name) ? one[name] : undefined
+const NOTHING: ReadonlyArray<object> = [{}]
+const struct = (fields: ReadonlyArray<readonly [name: string, of: Shape]>): Shape => {
+  const tag = Record.fromEntries(fields)['_tag']?.name ?? ''
+  return {
+    name: tag,
+    look: `{${tag}}`,
+    size: Number.multiplyAll(Array.map(fields, ([, { size }]) => size)),
+    all: () =>
+      Array.reduce(fields, NOTHING, (all, [name, of]) =>
+        Array.flatMap(all, (one) => Array.map(of.all(), (value) => ({ ...one, [name]: value }))),
+      ),
+    cases: Array.flatMap(fields, ([, { cases }]) => cases),
+    copy: (one, each, _, met) => {
+      const copied = Array.map(
+        fields,
+        ([name, of]) => [name, of.copy(get(one, name), each, name, met)] as const,
+      )
+      return Object.freeze(Record.fromEntries(copied))
+    },
   }
 }
-const tag_of = (shape: Shape): string | undefined => {
-  if (shape._tag !== 'All') return undefined
-  for (const { name, of } of shape.fields)
-    if (name === '_tag' && of._tag === 'Word' && Predicate.isString(of.is)) return of.is
-  return undefined
+const looks = (one: unknown) => {
+  const is = Sealed.open(one)
+  return Predicate.isObject(is)
+    ? [`{${globalThis.String(get(is, '_tag') ?? '')}}`]
+    : [typeof is, `${typeof is} (${globalThis.String(is)})`]
 }
-/** Whether a value could be either. */
-const alike = (a: Shape, b: Shape): boolean => {
-  if (a._tag === 'All' && b._tag === 'All') return tag_of(a) === tag_of(b)
-  if (a._tag === 'Held' && b._tag === 'Word')
-    return typeof b.is === (a.mark === '#' ? 'string' : 'number')
-  if (a._tag === 'Word' && b._tag === 'Held') return alike(b, a)
-  return a._tag === b._tag && (a._tag !== 'Word' || b._tag !== 'Word' || a.is === b.is)
+const union = (what: string, of: ReadonlyArray<Shape>): Shape => {
+  const twice = Array.some(of, (a, i) =>
+    Array.some(
+      of,
+      (b, j) => i !== j && (a.look === b.look || String.startsWith(`${b.look} `)(a.look)),
+    ),
+  )
+  if (twice) refuse(`${what} holds one of two that look the same: give each a _tag of its own`)
+  return {
+    name: '',
+    look: '',
+    size: Number.sumAll(Array.map(of, ({ size }) => size)),
+    all: () => Array.flatMap(of, (one) => one.all()),
+    cases: Array.flatMap(of, (one) =>
+      String.startsWith('boolean')(one.look) ? [] : [one, ...one.cases],
+    ),
+    copy: (one, each, name, met) => {
+      const is = Array.findFirst(of, ({ look }) => looks(one).includes(look))
+      if (Option.isNone(is))
+        return refuse(`${globalThis.String(Sealed.open(one))} is nothing that it can be`)
+      met(is.value)
+      return is.value.copy(one, each, name, met)
+    },
+  }
 }
 
 /** `what` is a state, an event or a job. */
-export const shape_of = (what: string, schema: Schema.Constraint): Shape => {
-  const known = new Map<SchemaAST.AST, Shape>()
-  const read = (ast: SchemaAST.AST): Shape => {
-    const shape = known.get(ast) ?? make(ast)
-    known.set(ast, shape)
-    return shape
+const shape_of = (what: string, schema: Schema.Constraint, most: number): Shape => {
+  const endless = `${what} holds a number or a text with no end: name what it can be, with Schema.Literals`
+  const known = new Map<SchemaAST.AST, ReadonlyArray<Shape>>()
+  const read = (ast: SchemaAST.AST): ReadonlyArray<Shape> => {
+    const shapes = known.get(ast) ?? any_of(ast)
+    known.set(ast, shapes)
+    return shapes
   }
-  const make = (ast: SchemaAST.AST): Shape => {
+  const one = (ast: SchemaAST.AST): Shape => {
+    const [first, ...others] = read(ast)
+    return first !== undefined && others.length === 0 ? first : union(what, read(ast))
+  }
+  const any_of = (ast: SchemaAST.AST): ReadonlyArray<Shape> => {
     if (ast.checks !== undefined)
       return refuse(`${what} has a check in its type: name what it can be, or say it in a law`)
     switch (ast._tag) {
       case 'Never':
-        return { _tag: 'Any', of: [] }
+        return []
       case 'Null':
-        return { _tag: 'Word', is: null }
+        return [word(null)]
       case 'Literal':
-        return { _tag: 'Word', is: ast.literal }
+        return [word(ast.literal)]
       case 'Boolean':
-        return {
-          _tag: 'Any',
-          of: [
-            { _tag: 'Word', is: false },
-            { _tag: 'Word', is: true },
-          ],
-        }
-      case 'Union': {
-        const of = Array.flatMap(ast.types, (type) => {
-          const one = read(type)
-          return one._tag === 'Any' ? one.of : [one]
-        })
-        return Array.some(of, (a, i) => Array.some(of, (b, j) => i < j && alike(a, b)))
-          ? refuse(`${what} holds one of two that look the same: give each a _tag of its own`)
-          : { _tag: 'Any', of }
+        return [word(false), word(true)]
+      case 'Union':
+        return Array.flatMap(ast.types, read)
+      case 'Objects': {
+        const fields = ast.propertySignatures
+        const may_miss = Array.some(fields, ({ type }) => type.context?.isOptional === true)
+        if (may_miss || ast.indexSignatures.length > 0)
+          refuse(
+            `${what} holds a key that may be missing: name the two cases, or use Schema.NullOr`,
+          )
+        return [struct(Array.map(fields, ({ name, type }) => [globalThis.String(name), one(type)]))]
       }
-      case 'Objects':
-        return ast.indexSignatures.length > 0 ||
-          Array.some(ast.propertySignatures, ({ type }) => type.context?.isOptional === true)
-          ? refuse(
-              `${what} holds a key that may be missing: name the two cases, or use Schema.NullOr`,
-            )
-          : {
-              _tag: 'All',
-              fields: Array.map(ast.propertySignatures, ({ name, type }) => ({
-                name: globalThis.String(name),
-                of: read(type),
-              })),
-            }
-      case 'Declaration': {
-        const mark = mark_of(ast)
-        return mark === undefined ? endless(what) : { _tag: 'Held', mark }
-      }
+      case 'Declaration':
+        return [HELD[globalThis.String(ast.annotations?.['identifier'])] ?? refuse(endless)]
       default:
-        return endless(what)
+        return refuse(endless)
     }
   }
-  return read(Schema.toType(schema).ast)
+  const shape = one(Schema.toType(schema).ast)
+  return shape.size > most ? refuse(endless) : shape
 }
-export const endless = (what: string): never =>
-  refuse(`${what} holds a number or a text with no end: name what it can be, with Schema.Literals`)
-
-/** The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused. */
-export const TRIED = 4
-const HELD: Readonly<Record<Mark, ReadonlyArray<unknown>>> = {
-  '#': ['a', 'b', 'c', 'd'],
-  '~': [1, 2, 3, 4],
-  '@': [0],
-}
-
-export const size = (shape: Shape): number => {
-  switch (shape._tag) {
-    case 'Held':
-      return HELD[shape.mark].length
-    case 'Word':
-      return 1
-    case 'All':
-      return Number.multiplyAll(Array.map(shape.fields, (field) => size(field.of)))
-    case 'Any':
-      return Number.sumAll(Array.map(shape.of, size))
-  }
-}
-const NOTHING: ReadonlyArray<object> = [{}]
-export const every = (shape: Shape): ReadonlyArray<unknown> => {
-  switch (shape._tag) {
-    case 'Held':
-      return HELD[shape.mark]
-    case 'Word':
-      return [shape.is]
-    case 'All':
-      return Array.reduce(shape.fields, NOTHING, (all, { name, of }) =>
-        Array.flatMap(all, (one) => Array.map(every(of), (value) => ({ ...one, [name]: value }))),
-      )
-    case 'Any':
-      return Array.flatMap(shape.of, every)
-  }
-}
-
-const get = (held: unknown, name: string): unknown =>
-  Predicate.hasProperty(held, name) ? held[name] : undefined
-const fits = (shape: Shape, held: unknown): boolean => {
-  switch (shape._tag) {
-    case 'Held':
-      return typeof Sealed.open(held) === (shape.mark === '#' ? 'string' : 'number')
-    case 'Word':
-      return held === shape.is
-    case 'All':
-      return Predicate.isObject(held) && get(held, '_tag') === tag_of(shape)
-    case 'Any':
-      return true
-  }
-}
-const which = (of: ReadonlyArray<Shape>, held: unknown): Shape =>
-  Option.getOrElse(
-    Array.findFirst(of, (one) => fits(one, held)),
-    () => refuse(`${Predicate.isString(held) ? held : typeof held} is nothing that it can be`),
-  )
-
-/** What to put in the place of an id, a turn or a time. */
-export type Each = (held: unknown, mark: Mark) => unknown
-/** The same value, with `each` in place of all of those, and nothing in it that can be changed. */
-export const copy = (shape: Shape, held: unknown, each: Each): unknown => {
-  switch (shape._tag) {
-    case 'Held':
-      return each(held, shape.mark)
-    case 'Word':
-      return held
-    case 'All':
-      return Object.freeze(
-        Record.fromEntries(
-          Array.map(
-            shape.fields,
-            ({ name, of }) => [name, copy(of, get(held, name), each)] as const,
-          ),
-        ),
-      )
-    case 'Any':
-      return copy(which(shape.of, held), held, each)
-  }
-}
-
-/**
- * `Held`, `@due`, `Asked`, `#a`, `!again`: every value says as many words as another in the same case, so that two that
- * differ never say the same. `met` is told each case it is in.
- */
-export const words = (
-  shape: Shape,
-  held: unknown,
-  met: (one: Shape) => void = () => {},
-  name = '',
-): ReadonlyArray<string> => {
-  switch (shape._tag) {
-    case 'Held':
-      return [shape.mark === '@' ? '@due' : `${shape.mark}${globalThis.String(Sealed.open(held))}`]
-    case 'Word':
-      if (shape.is === null) return [`no ${name}`]
-      if (typeof shape.is !== 'boolean' || name === '') return [globalThis.String(shape.is)]
-      return [shape.is ? name : `!${name}`]
-    case 'All':
-      return Array.flatMap(shape.fields, (field) =>
-        words(field.of, get(held, field.name), met, field.name),
-      )
-    case 'Any': {
-      const one = which(shape.of, held)
-      met(one)
-      return words(one, held, met, name)
-    }
-  }
-}
-/** Every case there is in it. A yes or no is none. */
-export const cases = (shape: Shape): ReadonlyArray<Shape> => {
-  switch (shape._tag) {
-    case 'All':
-      return Array.flatMap(shape.fields, (field) => cases(field.of))
-    case 'Any':
-      return Array.flatMap(shape.of, (one) =>
-        one._tag === 'Word' && typeof one.is === 'boolean' ? [] : [one, ...cases(one)],
-      )
-    default:
-      return []
-  }
-}
-export const case_name = (one: Shape): string =>
-  tag_of(one) ?? (one._tag === 'Word' ? globalThis.String(one.is) : 'an id')
 
 export const is_id = String.startsWith('#')
 export const is_turn = String.startsWith('~')
+export const lines = Array.join('\n')
+const numbered = (mark: Mark, order: Order.Order<string>) => (all: ReadonlyArray<string>) => {
+  const is = String.startsWith(mark)
+  const held = Array.sort(Array.dedupe(Array.filter(all, is)), order)
+  return Array.map(all, (one) => (is(one) ? `${mark}${held.indexOf(one) + 1}` : one))
+}
 /** The same for two that differ only in which ids they hold: they are told apart by which comes first. */
-export const same_ids = (all: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const ids = Array.dedupe(Array.filter(all, is_id))
-  return Array.map(all, (word) => (is_id(word) ? `#${ids.indexOf(word) + 1}` : word))
-}
+export const same_ids = numbered('#', () => 0)
+const age = Order.mapInput(Number.Order, (one: string) => globalThis.Number(String.slice(1)(one)))
 /** And turns by which is older. */
-export const renamed = (all: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const age = Order.mapInput(Number.Order, (word: string) =>
-    globalThis.Number(String.slice(1)(word)),
-  )
-  const turns = Array.sort(Array.dedupe(Array.filter(all, is_turn)), age)
-  return Array.map(same_ids(all), (word) => (is_turn(word) ? `~${turns.indexOf(word) + 1}` : word))
-}
-export const kind = (all: ReadonlyArray<string>): string => Array.join(renamed(all), '\n')
+export const renamed = flow(same_ids, numbered('~', age))
 /** For people: without what is not so. */
 export const said = (all: ReadonlyArray<string>): string =>
   Array.join(Array.filter(all, Predicate.not(String.startsWith('!'))), ' ')
 
-/** How it is kept: as JSON, and nothing in it that is not in its type. */
-export interface Text<A> {
-  readonly write: (one: A) => string
-  readonly read: (text: string) => Option.Option<A>
-}
-export const text_of = <A>(schema: Schema.Codec<A, unknown>): Text<A> => {
+/** All that is asked of a type. */
+export type Type<A> = ReturnType<typeof type_of<A>>
+export const type_of = <A>(what: string, schema: Schema.Codec<A, unknown>, most = Infinity) => {
+  const shape = shape_of(what, schema, most)
   const codec = Schema.fromJsonString(schema)
-  const encode = Schema.encodeOption(codec)
-  const decode = Schema.decodeOption(codec)
+  const [encode, decode] = [Schema.encodeOption(codec), Schema.decodeOption(codec)]
+  const copy = (one: unknown, each: Each): A =>
+    typed(
+      Schema.is(schema),
+      shape.copy(one, each, '', () => {}),
+    )
+  /**
+   * `Held`, `@due`, `Asked`, `#a`, `!again`: every value says as many words as another in the same case, so that two
+   * that differ never say the same. `met` is told each case it is in.
+   */
+  const words = (one: A, met: (one: Shape) => void = () => {}): ReadonlyArray<string> => {
+    const all: Array<string> = []
+    const say: Each = (is, mark, name) => {
+      if (mark === '@') all.push('@due')
+      else if (is === null) all.push(`no ${name}`)
+      else if (typeof is === 'boolean' && name !== '') all.push(is ? name : `!${name}`)
+      else all.push(`${mark}${globalThis.String(Sealed.open(is))}`)
+      return is
+    }
+    shape.copy(one, say, '', met)
+    return all
+  }
   return {
-    write: (one) => Option.getOrElse(encode(one), () => refuse('it can not be written as JSON')),
-    read: (text) => decode(text, { onExcessProperty: 'error' }),
+    cases: shape.cases,
+    all: () => Array.map(shape.all(), (one) => copy(one, Sealed.open)),
+    copy,
+    words,
+    /** The same for two that differ only in which ids and turns they hold. */
+    kind: (one: A) => lines(renamed(words(one))),
+    /** How it is kept: as JSON, and nothing in it that is not in its type. */
+    write: (one: A) => Option.getOrElse(encode(one), () => refuse('it can not be written as JSON')),
+    read: (text: string) => decode(text, { onExcessProperty: 'error' }),
   }
 }

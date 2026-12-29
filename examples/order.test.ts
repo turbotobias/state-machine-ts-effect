@@ -1,14 +1,14 @@
 import { expect, it } from '@effect/vitest'
-import * as Array from 'effect/Array'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as TestClock from 'effect/testing/TestClock'
+import { DatabaseSync } from 'node:sqlite'
 
 import * as no from '../no/index.ts'
 import { order } from './order.ts'
 
-const orders = Effect.runSync(no.Proved.prove(order))
+const orders = Effect.runSync(no.prove(order))
 
 it('nobody pays for nothing, and nobody sits for free', () => {
   expect(orders.moves).toMatchInlineSnapshot(`
@@ -41,6 +41,7 @@ it('nobody pays for nothing, and nobody sits for free', () => {
   `)
 })
 
+const memory = (db = new DatabaseSync(':memory:')) => no.sqlite(db)
 /** That this gives that. */
 const gives = <A, X, R>(what: Effect.Effect<A, X, R>, wanted: unknown) =>
   Effect.map(what, (got) => expect(got).toEqual(wanted))
@@ -69,20 +70,23 @@ it.effect('it is saved, and does what it owes', () =>
     yield* bank(asked)
     expect(asked).toEqual(['seat 1 ask 1'])
     yield* gives(seat_of('seat 1'), 'Sold')
-  }).pipe(Effect.provide(no.InMemory)),
+  }).pipe(Effect.provide(memory())),
 )
 
 it.effect('a hold runs out by itself', () =>
   Effect.gen(function* () {
-    const rows = yield* no.Rows
-    yield* orders.create('seat 1')
-    yield* orders.send('seat 1', { _tag: 'Hold' })
-    yield* TestClock.adjust(Duration.minutes(15))
-    yield* gives(rows.late('orders', 15 * 60_000), ['seat 1'])
-    yield* bank([])
-    yield* gives(rows.late('orders', 60 * 60_000), [])
-    yield* gives(seat_of('seat 1'), 'Free')
-  }).pipe(Effect.provide(no.InMemory)),
+    const db = new DatabaseSync(':memory:')
+    yield* Effect.gen(function* () {
+      yield* orders.create('seat 1')
+      yield* orders.send('seat 1', { _tag: 'Hold' })
+      yield* TestClock.adjust(Duration.minutes(15))
+      yield* bank([])
+    }).pipe(Effect.provide(memory(db)))
+    expect({ ...db.prepare('select row, due from orders_rows').get() }).toEqual({
+      row: '{"seat":{"_tag":"Free"},"charge":{"_tag":"Unasked"}}',
+      due: null,
+    })
+  }),
 )
 
 it.effect('and where it is held, with nothing saved', () =>
@@ -100,24 +104,25 @@ it.effect('and where it is held, with nothing saved', () =>
 
 it.effect('one that cannot be opened stops nothing else, and is told', () =>
   Effect.gen(function* () {
+    const db = new DatabaseSync(':memory:')
     // Sold, and never paid.
     const text = '{"seat":{"_tag":"Sold"},"charge":{"_tag":"Unasked"}}'
-    const rows = yield* no.Rows
-    yield* rows.save('orders', 'bad', Option.none(), {
-      text,
-      due: Option.some(0),
-      jobs: ['{"_tag":"Ask","ask":"x"}'],
-    })
-    yield* orders.create('seat 1')
-    yield* orders.send('seat 1', { _tag: 'Hold' })
-    yield* orders.send('seat 1', { _tag: 'Pay', ask: no.id('ask 1') })
-    const told = yield* Effect.flip(bank([]))
-    expect(
-      told._tag === 'Undone' ? Array.map(told.left, ({ id, what }) => [id, what]) : told,
-    ).toEqual([
-      ['bad', text],
-      ['bad', '{"_tag":"Ask","ask":"x"}'],
+    const job = '{"_tag":"Ask","ask":"x"}'
+    const told = yield* Effect.gen(function* () {
+      yield* orders.create('seat 1')
+      yield* orders.send('seat 1', { _tag: 'Hold' })
+      db.prepare("insert into orders_rows values ('bad', 0, ?, 0)").run(text)
+      db.prepare("insert into orders_jobs (id, job) values ('bad', ?), ('bad', 'x')").run(job)
+      yield* orders.send('seat 1', { _tag: 'Pay', ask: no.id('ask 1') })
+      const undone = yield* Effect.flip(bank([]))
+      yield* gives(seat_of('seat 1'), 'Sold')
+      return undone
+    }).pipe(Effect.provide(memory(db)))
+    const why = no.Unknown.make({ text })
+    expect(told._tag === 'Undone' ? told.left : told).toEqual([
+      { id: 'bad', what: 'its time has come', why },
+      { id: 'bad', what: job, why },
+      { id: 'bad', what: 'x', why: no.Unknown.make({ text: 'x' }) },
     ])
-    yield* gives(seat_of('seat 1'), 'Sold')
-  }).pipe(Effect.provide(no.InMemory)),
+  }),
 )

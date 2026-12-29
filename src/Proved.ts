@@ -7,220 +7,188 @@ import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
-import { at as due_at, first_due, number_of } from './Machine.ts'
-import type { Machine } from './Machine.ts'
+import { at as due_at, come_to, first_due, number_of, Wrong } from './Machine.ts'
+import type { Machine, Tagged } from './Machine.ts'
 import { proof_of } from './Prove.ts'
-import type { Proof } from './Prove.ts'
-import { Down, Missing, Rows, Undone, Unknown } from './Rows.ts'
-import { kind, shape_of, text_of, words, Wrong } from './Shape.ts'
-import type { Shape, Text } from './Shape.ts'
+import { Down, kept } from './Rows.ts'
+import type { Rows } from './Rows.ts'
+
+/** There is no row by that id. */
+export class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()(
+  'Missing',
+  {
+    id: Schema.String,
+  },
+) {}
+/** That is nothing that this machine can be, or can owe. */
+export class Unknown extends Schema.TaggedError<Unknown, { readonly brand: unique symbol }>()(
+  'Unknown',
+  {
+    text: Schema.String,
+  },
+) {}
+/** What is still to do, and why. Each comes again in a minute. */
+export class Undone extends Schema.TaggedError<Undone, { readonly brand: unique symbol }>()(
+  'Undone',
+  {
+    left: Schema.Array(
+      Schema.Struct({ id: Schema.String, what: Schema.String, why: Schema.Defect() }),
+    ),
+  },
+) {}
 
 const MINUTE = Duration.toMillis(Duration.minutes(1))
 const TRIES = 20
-const is_wrong = Schema.is(Wrong)
-const is_down = Schema.is(Down)
 
-/** What was not proved does not happen: it stops here, before anything is kept. */
-export class Unproved extends Schema.TaggedError<Unproved, { readonly brand: unique symbol }>()(
-  'Unproved',
-  {
-    state: Schema.String,
-  },
-) {}
-/** It has no `saved`, so it is not proved for that: the next version has to open what this one writes. */
-export class NotSaved extends Schema.TaggedError<NotSaved, { readonly brand: unique symbol }>()(
-  'NotSaved',
-  {},
-) {}
-
+const PROVED: unique symbol = Symbol('proved')
+/** What a machine that was proved can do. `prove` alone makes it. */
+export type Proved<S, E extends Tagged, J> = ReturnType<typeof proved<S, E, J, string>>
 /** One that runs. Only its events change it. */
-export class Held<S, E, J> {
-  #at: S
-  readonly #run: (at: S, e: Option.Option<E>, now: number) => readonly [S, ReadonlyArray<J>]
-  readonly #due: (at: S) => Option.Option<number>
-  constructor(
-    at: S,
-    run: (at: S, e: Option.Option<E>, now: number) => readonly [S, ReadonlyArray<J>],
-    due: (at: S) => Option.Option<number>,
-  ) {
-    this.#at = at
-    this.#run = run
-    this.#due = due
-  }
-  get state(): S {
-    return this.#at
-  }
-  /** When to call `wake`, in ms since 1970. */
-  get due(): Option.Option<number> {
-    return this.#due(this.#at)
-  }
-  /** All whose time has come, in order, and then `e`. Gives the jobs to do. */
-  hear(e: E): Effect.Effect<ReadonlyArray<J>> {
-    return this.#turn(Option.some(e))
-  }
-  /** All whose time has come, in order. Gives the jobs to do. Call it at `due`. */
-  get wake(): Effect.Effect<ReadonlyArray<J>> {
-    return this.#turn(Option.none())
-  }
-  #turn(e: Option.Option<E>) {
-    return Effect.map(Clock.currentTimeMillis, (now) => {
-      const [at, jobs] = this.#run(this.#at, e, now)
-      this.#at = at
-      return jobs
-    })
-  }
-}
+export type Held<S, E extends Tagged, J> = ReturnType<Proved<S, E, J>['hold']>
 
-/** A machine that was proved, and only that one runs. `prove` alone makes it. */
-export class Proved<S, E extends { readonly _tag: string }, J> {
-  /**
-   * Every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`. Keep it in
-   * the test, one on each line, so that a change to one is seen.
-   */
-  readonly moves: string
-  readonly #m: Machine<S, E, J, string>
-  readonly #kinds: ReadonlySet<string>
-  readonly #shape: Shape
-  readonly #state: Text<S>
-  readonly #job: Text<J>
+/** Tries every event in every state it can come to. Do it once, where the program starts, and in a test. */
+export const prove = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) =>
+  Effect.try({
+    try: () => proved(m),
+    catch: (cause) =>
+      Schema.is(Wrong)(cause) ? cause : Wrong.make({ message: `it throws ${String(cause)}` }),
+  })
 
-  private constructor(m: Machine<S, E, J, string>, proof: Proof) {
-    this.moves = proof.moves
-    this.#m = m
-    this.#kinds = proof.kinds
-    this.#shape = shape_of('a state', m.state)
-    this.#state = text_of(m.state)
-    this.#job = text_of(m.job)
-  }
-  static prove<S, E extends { readonly _tag: string }, J, L extends string>(
-    m: Machine<S, E, J, L>,
-  ): Effect.Effect<Proved<S, E, J>, Wrong> {
-    return Effect.try({
-      try: () => new Proved(m, proof_of(m)),
-      catch: (cause) =>
-        is_wrong(cause) ? cause : Wrong.make({ why: `it throws ${String(cause)}` }),
-    })
-  }
+const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
+  const { state, job, table, kinds, moves } = proof_of(m)
+  const due = (at: S) => Option.map(first_due(m, at), ([time]) => number_of(time))
 
-  hold(): Held<S, E, J> {
-    return new Held(this.#m.start, this.#run, this.#due)
-  }
-  readonly #due = (at: S) => Option.map(first_due(this.#m, at), ([due]) => number_of(due))
-  /** The one place where a machine moves. */
-  readonly #run = (from: S, e: Option.Option<E>, now: number): readonly [S, ReadonlyArray<J>] => {
+  /** The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept. */
+  const run = (from: S, e: Option.Option<E>, now: number) => {
     const jobs: Array<J> = []
-    const step = (s: S, one: E) => {
-      const to = this.#m.on(s, one, { plus: (time) => due_at(now + Duration.toMillis(time)) }, jobs)
-      if (this.#known(to)) return to
-      throw Unproved.make({ state: this.#state.write(to) })
+    const plus = (time: Duration.Input) => due_at(now + Duration.toMillis(time))
+    const tell = (s: S, one: E) => {
+      const to = m.on(s, one, { plus }, jobs)
+      if (kinds.has(state.kind(to))) return to
+      throw Unknown.make({ text: state.write(to) })
     }
+    const now_at = come_to(m, from, now, tell)
+    const at = Option.isSome(e) ? tell(now_at, e.value) : now_at
+    return { at, jobs }
+  }
+  const hold = (from: S) => {
     let at = from
-    for (;;) {
-      const late = Option.filter(first_due(this.#m, at), ([due]) => number_of(due) <= now)
-      if (Option.isNone(late))
-        return [Option.match(e, { onNone: () => at, onSome: (one) => step(at, one) }), jobs]
-      at = step(at, late.value[1])
+    const hear = (e: Option.Option<E>) =>
+      Effect.map(Clock.currentTimeMillis, (now): ReadonlyArray<J> => {
+        const to = run(at, e, now)
+        at = to.at
+        return to.jobs
+      })
+    return {
+      get state(): S {
+        return at
+      },
+      /** When to call `wake`, in ms since 1970. */
+      get due(): Option.Option<number> {
+        return due(at)
+      },
+      /** All whose time has come, in order, and then `e`. Gives the jobs to do. */
+      hear: (e: E) => hear(Option.some(e)),
+      /** All whose time has come, in order. Gives the jobs to do. Call it at `due`. */
+      wake: hear(Option.none()),
     }
   }
-  #known(s: S): boolean {
-    return this.#kinds.has(kind(words(this.#shape, s)))
-  }
-
-  /** One that was saved as text, when it is something this machine can be. */
-  open(text: string): Effect.Effect<Held<S, E, J>, Unknown> {
-    return Effect.map(this.#open(text), (at) => new Held(at, this.#run, this.#due))
-  }
-  #open(text: string): Effect.Effect<S, Unknown> {
-    return this.#state.read(text).pipe(
-      Option.filter((at) => this.#known(at)),
+  const open = (text: string) =>
+    state.read(text).pipe(
+      Option.filter((at) => kinds.has(state.kind(at))),
       Effect.fromOption,
       Effect.mapError(() => Unknown.make({ text })),
     )
-  }
-  text(held: Held<S, E, J>): string {
-    return this.#state.write(held.state)
-  }
 
-  /** Where it is saved. One that has no `saved` is not proved for that: the next version has to open what this one writes. */
-  get #table(): Effect.Effect<string> {
-    return this.#m.saved === undefined
-      ? Effect.die(NotSaved.make({}))
-      : Effect.succeed(this.#m.saved.table)
-  }
-  /** A new one. Says whether there was none by that id. */
-  readonly create = Effect.fn('nononono.create')({ self: this }, function* (id: string) {
-    const at = this.#m.start
-    const [rows, table] = [yield* Rows, yield* this.#table]
-    const next = { text: this.#state.write(at), due: this.#due(at), jobs: [] }
-    return yield* rows.save(table, id, Option.none(), next)
+  const saved =
+    table === undefined
+      ? Effect.die(Wrong.make({ message: 'it has no `saved`, so it was not proved for that' }))
+      : kept(table)
+  const next = (at: S, jobs: ReadonlyArray<J>) => ({
+    text: state.write(at),
+    due: due(at),
+    jobs: Array.map(jobs, job.write),
   })
-  /** Tells it something, after everything whose time has come. Gives what it is then. */
-  send(id: string, e: E): Effect.Effect<S, Down | Missing | Unknown, Rows> {
-    return this.#turn(id, Option.some(e))
-  }
-  /** What it is now, after everything whose time has come. */
-  look(id: string): Effect.Effect<S, Down | Missing | Unknown, Rows> {
-    return this.#turn(id, Option.none())
-  }
   /** Reads, moves and saves, again from the start when somebody else was first. */
-  readonly #turn = Effect.fn('nononono.turn')(
-    { self: this },
-    function* (id: string, e: Option.Option<E>) {
-      const [rows, table] = [yield* Rows, yield* this.#table]
-      yield* Effect.annotateCurrentSpan({ table })
-      for (let one = 0; one < TRIES; one++) {
-        const row = yield* rows.read(table, id)
-        if (Option.isNone(row)) return yield* Missing.make({ id })
-        const from = yield* this.#open(row.value.text)
-        const now = yield* Clock.currentTimeMillis
-        const [at, jobs] = this.#run(from, e, now)
-        const text = this.#state.write(at)
-        if (text === row.value.text && jobs.length === 0) return at
-        const next = { text, due: this.#due(at), jobs: Array.map(jobs, this.#job.write) }
-        if (yield* rows.save(table, id, Option.some(row.value.revision), next)) return at
-      }
-      return yield* Down.make({ table, cause: `${TRIES} others were first` })
-    },
-  )
-  /**
-   * Everything whose time has come: deadlines, and then the jobs, the oldest first. `work` does one, and gives the event
-   * that comes of it, if any does. When it fails, nobody knows, and it is done again: so give its id to whoever does it.
-   * What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send` whose
-   * job should not wait for that.
-   */
-  tick<X, R>(
-    work: (id: string, job: J) => Effect.Effect<E | void, X, R>,
-  ): Effect.Effect<void, Down | Undone, Rows | R> {
-    return Effect.gen({ self: this }, function* () {
-      const [rows, table] = [yield* Rows, yield* this.#table]
+  const turn = Effect.fn('nononono.turn')(function* (id: string, e: Option.Option<E>) {
+    yield* Effect.annotateCurrentSpan({ table })
+    const { read, save } = yield* saved
+    for (let one = 0; one < TRIES; one++) {
+      const row = yield* read(id)
+      if (Option.isNone(row)) return yield* Missing.make({ id })
+      const from = yield* open(row.value.row)
+      const now = yield* Clock.currentTimeMillis
+      const { at, jobs } = run(from, e, now)
+      const to = next(at, jobs)
+      if (to.text === row.value.row && jobs.length === 0) return at
+      if (yield* save(id, Option.some(row.value.revision), to)) return at
+    }
+    return yield* Down.make({ cause: `${TRIES} others were first` })
+  })
+  /** What it is now, after everything whose time has come. */
+  const look = (id: string) => turn(id, Option.none())
+  /** Tells it something, after everything whose time has come. Gives what it is then. */
+  const send = (id: string, e: E) => turn(id, Option.some(e))
+
+  return {
+    [PROVED]: true,
+    /**
+     * Every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`. Keep it
+     * in the test, one on each line, so that a change to one is seen.
+     */
+    moves,
+    hold: () => hold(m.start),
+    text: (held: { readonly state: S }) => state.write(held.state),
+    /** One that was kept as text, when it is something this machine can be. */
+    open: (text: string) => Effect.map(open(text), hold),
+    /** A new one, saved. Says whether there was none by that id. */
+    create: (id: string) =>
+      Effect.flatMap(saved, ({ save }) => save(id, Option.none(), next(m.start, []))),
+    send,
+    look,
+    /**
+     * Everything whose time has come: deadlines, and then the jobs, the oldest first. `work` does one, and gives the event
+     * that comes of it, if any does. When it fails, nobody knows, and it is done again: so give its id to whoever does it.
+     * What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send` whose
+     * job should not wait for that.
+     */
+    tick: Effect.fn('nononono.tick')(function* <X, R>(
+      work: (id: string, job: J) => Effect.Effect<E | void, X, R>,
+    ) {
+      const { late, take, done } = yield* saved
       const left: Array<Undone['left'][number]> = []
+      /** What fails is told at the end, and comes again. Only when nothing can be reached does it all stop. */
+      const goes = Effect.fnUntraced(function* <F>(
+        id: string,
+        what: string,
+        does: Effect.Effect<unknown, F, R | Rows>,
+      ) {
+        const did = yield* Effect.result(does)
+        if (Result.isSuccess(did)) return true
+        if (Schema.is(Down)(did.failure)) return yield* did.failure
+        left.push({ id, what, why: did.failure })
+        return false
+      })
       const come = yield* Clock.currentTimeMillis
-      for (const id of yield* rows.late(table, come))
-        yield* this.look(id).pipe(
-          Effect.catchTags({
-            Missing: () => Effect.void,
-            Unknown: (why) => Effect.sync(() => left.push({ id, what: why.text, why })),
-          }),
-        )
+      for (;;) {
+        const row = yield* late(come, come + MINUTE)
+        if (Option.isNone(row)) break
+        yield* goes(row.value.id, 'its time has come', look(row.value.id))
+      }
       for (;;) {
         const now = yield* Clock.currentTimeMillis
-        const owed = yield* rows.take(table, now, now + MINUTE)
+        const owed = yield* take(now, now + MINUTE)
         if (Option.isNone(owed)) break
-        const { n, id, job: what } = owed.value
-        const done = yield* Effect.result(this.#do(id, what, work))
-        if (Result.isSuccess(done)) yield* rows.done(table, n)
-        else if (is_down(done.failure)) return yield* done.failure
-        else left.push({ id, what, why: done.failure })
+        const { n, id, job: text } = owed.value
+        const doing = Effect.gen(function* () {
+          const what = job.read(text)
+          if (Option.isNone(what)) return yield* Unknown.make({ text })
+          const e = yield* work(id, what.value)
+          if (e !== undefined) yield* send(id, e)
+        })
+        if (yield* goes(id, text, doing)) yield* done(n)
       }
       if (left.length > 0) return yield* Undone.make({ left })
-    }).pipe(Effect.withSpan('nononono.tick'))
-  }
-  #do<X, R>(id: string, what: string, work: (id: string, job: J) => Effect.Effect<E | void, X, R>) {
-    return Effect.gen({ self: this }, function* () {
-      const job = this.#job.read(what)
-      if (Option.isNone(job)) return yield* Unknown.make({ text: what })
-      const e = yield* work(id, job.value)
-      if (e !== undefined) yield* this.send(id, e)
-    })
+    }),
   }
 }

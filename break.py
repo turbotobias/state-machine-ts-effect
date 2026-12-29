@@ -19,7 +19,7 @@ IN_A_MACHINE = [
 (O,'a kind of state not in saved',[("      { seat: { _tag: 'Sold' }, charge: { _tag: 'Taken', receipt: 'a' } },\n",'')],'it can be saved as'),
 (O,'a kind of job not in saved',[("      { _tag: 'GiveBack', receipt: 'a' },\n",'')],'it can owe'),
 (O,'a field renamed','again>twice','does not open any more'),
-(O,'a job renamed that may be owed','GiveBack>PayBack','may still be owed'),
+(O,'a job renamed that may be owed','GiveBack>PayBack','"receipt":"a"} was saved, and does not open any more'),
 (O,'a table with a name for SQL',[("table: 'orders'","table: 'orders; drop table x'")],'a table is named'),
 (O,'hold runs out while the bank has it',[(LATE,"return { ...s, seat: { _tag: 'Free' } }")],'it breaks HeldWhile'),
 (O,'paid, and the seat forgotten',[("return { seat: { _tag: 'Sold' }, charge","return { ...s, charge")],'it breaks PaidAndSold'),
@@ -73,7 +73,7 @@ const m = no.machine({ state: Schema.TaggedUnion({ None: {}, All: four }), event
   ignores: (s) => (s._tag === 'None' ? ['Fifth', 'Clear'] : ['Set', 'Fifth']),
   breaks: { OnlyItsOwnClears: ({ from, e, to }) => from._tag === 'All' && e._tag === 'Fifth' && e.e !== from.a && to._tag === 'None' },
 })
-it.effect('it', () => no.Proved.prove(m))
+it.effect('it', () => no.prove(m))
 '''
 TIC = MACHINE + r'''/** Two times that wake each other, so that it never gets to what it was told. */
 const m = no.machine({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due }, Toc: { until: no.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}) })({
@@ -88,37 +88,50 @@ const m = no.machine({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due
   ignores: (s) => (s._tag === 'Off' ? ['Tic', 'Toc', 'Stop'] : s._tag === 'Tic' ? ['Toc', 'Start'] : ['Tic', 'Start']),
   breaks: { StopStops: ({ e, to }) => e._tag === 'Stop' && to._tag !== 'Off' },
 })
-it.effect('it', () => no.Proved.prove(m))
+it.effect('it', () => no.prove(m))
 '''
 WHOLE = [('more ids at once than it is tried with', FIVE, 'more ids at once'), ('two times that wake each other', TIC, 'comes again at once')]
 # These the compiler refuses.
-HAND = "import * as Effect from 'effect/Effect'\nimport * as no from '../no/index.ts'\nimport { order } from './order.ts'\nconst orders = Effect.runSync(no.Proved.prove(order))\nexport const seat = orders.hold()\n"
+HAND = "import * as Effect from 'effect/Effect'\nimport * as no from '../no/index.ts'\nimport { order } from './order.ts'\nconst orders = Effect.runSync(no.prove(order))\nexport const seat = orders.hold()\n"
 BY_HAND = [
-('proved by hand', "export const p = new no.Proved(order, { kinds: new Set(), moves: '' })", 'is private'),
+('proved by hand', "const { hold, text, open, create, send, look, tick } = orders\nexport const p: typeof orders = { moves: '', hold, text, open, create, send, look, tick }", "Property '[PROVED]' is missing"),
 ('a state put in', "seat.state = { seat: { _tag: 'Sold' }, charge: { _tag: 'Unasked' } }", 'read-only'),
 ('a machine that is not proved', "export const p = order.create('seat 1')", 'does not exist'),
 ('an event that is none', "export const p = seat.hear({ _tag: 'Steal' })", 'not assignable'),
 ('an id from a text', "export const p = seat.hear({ _tag: 'Pay', ask: 'ask 1' })", 'not assignable'),
 ('a state changed', "seat.state.seat = { _tag: 'Free' }", 'read-only'),
 ]
-P, M, Q = 'no/Proved.ts', 'no/Memory.ts', 'no/Tables.ts'
-A, B, C = 'no/saved.test.ts', 'examples/order.test.ts', 'no/tables.test.ts'
-SAVE = "if (yield* rows.save(table, id, Option.some(row.value.revision), next)) return at"
+P, Q = 'no/Proved.ts', 'no/Rows.ts'
+A, B, C = 'no/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts'
+SAVE = "if (yield* save(id, Option.some(row.value.revision), to)) return at"
+DONE = "if (yield* goes(id, text, doing)) yield* done(n)"
 IN_SAVING = [
-('the revision is not looked at',M,"    if (Option.getOrUndefined(there)?.revision !== Option.getOrUndefined(was)) return false\n","    if (Option.isSome(there) !== Option.isSome(was)) return false\n",A,'two tell it something'),
-('somebody else was first, and nobody notices',P,SAVE,"yield* rows.save(table, id, Option.some(row.value.revision), next)\n        return at",A,'two tell it something'),
-('the jobs are not kept with the row',P,"jobs: Array.map(jobs, this.#job.write) }","jobs: [] }",A,'one tells it something'),
-('done before it is done',P,"        const done = yield*","        yield* rows.done(table, n)\n        const done = yield*",A,'one tells it something'),
-('done before its answer is saved',P,"        const done = yield* Effect.result(this.#do(id, what, work))","        const done = yield* Effect.result(this.#do(id, what, (i, j) => Effect.tap(work(i, j), () => Effect.orDie(rows.done(table, n)))))",A,'one tells it something'),
-('a job is never marked done',P,"if (Result.isSuccess(done)) yield* rows.done(table, n)","if (Result.isSuccess(done)) continue",A,'one tells it something'),
-('the deadline is not saved',P,"const next = { text, due: this.#due(at),","const next = { text, due: Option.none(),",B,'a hold runs out'),
-('a bad row stops the others',P,"            Unknown: (why) => Effect.sync(() => left.push({ id, what: why.text, why })),\n","            Unknown: (why) => Effect.fail(Undone.make({ left: [{ id, what: why.text, why }] })),\n",B,'one that cannot be opened'),
-('a state that was never proved is opened',P,"      Option.filter((at) => this.#known(at)),\n",'',B,'one that cannot be opened'),
-('a second one replaces the first',M,"    if (Option.getOrUndefined(there)?.revision !== Option.getOrUndefined(was)) return false\n","    if (Option.isSome(was) && Option.getOrUndefined(there)?.revision !== was.value) return false\n",B,'it is saved'),
-('SQL: the revision is not looked at',Q,"and revision = ${revision} returning","and ${revision} >= 0 returning",C,'the tables say'),
-('SQL: a deadline a moment late',Q,"where due <= ${time}","where due < ${time}",C,'the tables say'),
-('SQL: a job is not put off',Q,"set at = ${time.again} where","set at = ${time.again} - ${time.again} where",C,'the tables say'),
-('SQL: the jobs of a row that was not saved',Q,"            if (saved.length === 0) return false\n            for (const job of owed)\n              yield* sql`insert into ${jobs(table)} (id, job) values (${id}, ${job})`\n            return true","            for (const job of owed)\n              yield* sql`insert into ${jobs(table)} (id, job) values (${id}, ${job})`\n            return saved.length > 0",C,'the tables say'),
+('the revision is not looked at',Q,"where id = ?1 and revision = ?4 returning id","where id = ?1 and ?4 >= 0 returning id",A,'two tell it something'),
+('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, Option.some(row.value.revision), to)\n      return at",A,'two tell it something'),
+('somebody else was first, and it gives up',P,"one < TRIES","one < 1",A,'two tell it something'),
+('the jobs are not kept with the row',P,"jobs: Array.map(jobs, job.write)","jobs: Array.map(jobs.slice(1), job.write)",A,'one tells it something'),
+('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",C,'SQLite says'),
+('done before it is done',P,DONE,"yield* done(n)\n        yield* goes(id, text, doing)",A,'one tells it something'),
+('done before its answer is saved',P,"          if (e !== undefined) yield* send(id, e)","          yield* done(n)\n          if (e !== undefined) yield* send(id, e)",A,'one tells it something'),
+('a job is never marked done',P,DONE,"yield* goes(id, text, doing)",A,'one tells it something'),
+('the deadline is not saved',P,"    due: due(at),\n","    due: Option.none(),\n",A,'one tells it to wait'),
+('a deadline put off for too long',P,"late(come, come + MINUTE)","late(come, come + 60 * MINUTE)",A,'one tells it to wait'),
+('a bad row stops the others',P,"        left.push({ id, what, why: did.failure })\n","        return yield* Undone.make({ left: [{ id, what, why: did.failure }] })\n",B,'one that cannot be opened'),
+('a state that was never proved is opened',P,"      Option.filter((at) => kinds.has(state.kind(at))),\n",'',B,'one that cannot be opened'),
+('a second one replaces the first',Q,"on conflict do nothing returning id","on conflict do update set row = ?2 returning id",B,'it is saved'),
+('SQL: a deadline a moment late',Q,"where due <= ?1","where due < ?1",C,'SQLite says'),
+('SQL: a row is not put off',Q,"set due = ?2 where","set due = due + ?2 - ?2 where",C,'SQLite says'),
+('SQL: a job is not put off',Q,"set at = ?2 where","set at = ?2 - ?2 where",C,'SQLite says'),
+('SQL: not the oldest job',Q,"order by at, n limit 1","order by at, n desc limit 1",C,'SQLite says'),
+('SQLite: half of it is kept',Q,"db.exec('rollback')","db.exec('commit')",C,'SQLite says'),
+('SQLite: said before it is on the disk',Q,"synchronous = full","synchronous = normal",C,'what is on the disk'),
+('D1: each by itself',Q,"db.batch(Array.map(all, ({ sql, values }) => db.prepare(sql).bind(...values)))","Promise.all(Array.map(all, ({ sql, values }) => db.batch([db.prepare(sql).bind(...values)]))).then(Array.flatten)",C,'D1 says'),
+('Durable Object: half of it is kept',Q,"storage.transaction(async () => {","Promise.resolve().then(async () => {",C,'a Durable Object says'),
+('Durable Object: no alarm',Q,"await storage.setAlarm(due.at)","await storage.getAlarm()",C,'a Durable Object wakes itself'),
+('Durable Object: no alarm for what is due at once',Q,"select max(min(at), 1) as at","select min(at) as at",C,'a Durable Object wakes itself'),
+('Durable Object: no alarm for a deadline',Q,"select min(due) as at from ${t}_rows union all ","",C,'and for what comes first'),
+('Durable Object: the last alarm wins',Q,"(set === null || due.at < set)","set !== 0",C,'and for what comes first'),
+('Durable Object: the alarm of before',Q,[("      try: () =>\n        // @effect","      try: () => {\n        const early = storage.getAlarm()\n        // @effect"),("        storage.transaction(","        return storage.transaction("),("const set = await storage.getAlarm()","const set = await early"),("          return said\n        }),","          return said\n        })\n      },")],None,C,'and for what comes first'),
 ]
 
 
@@ -150,7 +163,7 @@ def test(f, name): return ['vitest', 'run', '--config', 'vitest.config.ts', f, '
 todo = [(name, lambda d, f=f, c=c: put(d, f, c), test(*MOVES[f]), why) for f, name, c, why in IN_A_MACHINE]
 todo += [(name, lambda d, t=t: new(d, 'examples/whole.test.ts', t), test('examples/whole.test.ts', 'it'), why) for name, t, why in WHOLE]
 todo += [(name, lambda d, t=t: new(d, 'examples/hand.ts', HAND + t + '\n'), ['tsrs', '--noEmit', '-p', 'tsconfig.json'], why) for name, t, why in BY_HAND]
-todo += [(name, lambda d, f=f, a=a, z=z: put(d, f, [(a, z)]), test(t, one), ' failed') for name, f, a, z, t, one in IN_SAVING]
+todo += [(name, lambda d, f=f, a=a, z=z: put(d, f, a if z is None else [(a, z)]), test(t, one), ' failed') for name, f, a, z, t, one in IN_SAVING]
 words = sys.argv[1:]
 todo = [t for t in todo if not words or any(w in t[0] for w in words)]
 

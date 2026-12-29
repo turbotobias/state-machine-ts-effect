@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /** A program that sells seats: `main.ts buy rows.db a 100` or `main.ts work rows.db`. Kill it whenever you like. */
 import { NodeRuntime } from '@effect/platform-node'
-import { SqliteClient } from '@effect/sql-sqlite-node'
 import * as Array from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Console from 'effect/Console'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import { DatabaseSync } from 'node:sqlite'
 
 import { order } from '../examples/order.ts'
 import * as no from '../no/index.ts'
@@ -30,11 +30,11 @@ const Ahead = (ahead: number) =>
     }),
     Layer.effect(Clock.Clock),
   )
-const Rows = no.Tables(['orders']).pipe(Layer.provide(SqliteClient.layer({ filename: file })))
+const Rows = Layer.suspend(() => no.sqlite(new DatabaseSync(file)))
 
 const shop = Effect.gen(function* () {
   const from = yield* Clock.monotonicTimeNanos
-  const orders = yield* no.Proved.prove(order)
+  const orders = yield* no.prove(order)
   if (what === 'buy')
     return yield* Effect.forEach(
       Array.range(0, Number(many) - 1),

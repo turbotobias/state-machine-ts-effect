@@ -401,9 +401,9 @@ for (let i = 0; names.length < Number(count); i++) {
     })
   }
   const verdict = Effect.runSync(
-    Effect.match(no.Proved.prove(ts(m)), {
+    Effect.match(no.prove(ts(m)), {
       onSuccess: (p) => `PROVED ${p.moves}`,
-      onFailure: (w) => `REFUSED ${w.why}`,
+      onFailure: (w) => `REFUSED ${w.message}`,
     }),
   )
   tries++
