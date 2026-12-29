@@ -1,6 +1,6 @@
 /**
  * Small machines made at random, many of them wrong on purpose. Each is judged here by the proof in TypeScript, and
- * written out for the one in Blood: `node make.mjs SEED HOW-MANY FOLDER`. `alike.py` runs both and compares.
+ * written out for those in Blood and Swift: `node make.mjs SEED HOW-MANY FOLDER`. `alike.py` runs them and compares.
  */
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -365,7 +365,7 @@ const blood = (m, name) => {
 pub enum Kind { A, B }
 ${en('State', m.S, 'Copy, std.Show, std.Draw, std.Json')}
 ${en('Event', m.E, 'Copy, std.Show, std.Draw, std.Json')}
-${en('Job', m.J, 'Copy, std.Show, std.Json')}
+${en('Job', m.J, 'Copy, std.Show, std.Draw, std.Json')}
 @derive(Copy, std.Show, std.Draw)
 pub enum Law { ${m.laws.map((l) => l.n).join(', ')} }
 impl machine.Machine<Event, Job, Law> for State {
@@ -386,14 +386,118 @@ ${ign.join('\n')}${m.S.every((c) => c.n in m.ignores) ? '' : '\n            _ =>
 ${m.saved ? `    fn saved() -> Option<machine.Saved> { .Some(machine.Saved { table: "kept", states: [${m.saved.states.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}], jobs: [${m.saved.jobs.map((s) => `r#"${JSON.stringify(s)}"#`).join(', ')}] }) }\n` : ''}}
 `
 }
+const swift = (m, name) => {
+  const of = { i: 'Id', t: 'Turn', d: 'Due', b: 'Bool', k: 'Kind' }
+  const any = { i: '.any', t: '.any', k: '.A' }
+  const list = (cs) =>
+    cs
+      .map((c) => c.n + (c.f.length ? `(${c.f.map((f) => `${f.n}: ${of[f.t]}`).join(', ')})` : ''))
+      .join(', ')
+  const ref = (r) =>
+    'c' in r
+      ? typeof r.c === 'boolean'
+        ? String(r.c)
+        : 'Kind.' + r.c
+      : 'plus' in r
+        ? `now + .milliseconds(${r.plus})`
+        : `${r.v}_${r.n}`
+  const val = (b) =>
+    `.${b.n}${
+      Object.keys(b.f).length
+        ? `(${Object.entries(b.f)
+            .map(([n, r]) => `${n}: ${ref(r)}`)
+            .join(', ')})`
+        : ''
+    }`
+  const act = (a) =>
+    `{ ${a.jobs.map((j) => `jobs.append(${val(j)}); `).join('')}return ${a.to ? val(a.to) : 's'} }`
+  const pat = (c, v, used) =>
+    `.${c.n}${c.f.length ? `(${c.f.map((f) => (used.includes(`${v}_${f.n}`) ? `let ${v}_${f.n}` : '_')).join(', ')})` : ''}`
+  const arms = m.S.flatMap((s) =>
+    m.E.flatMap((e) => {
+      const r = m.rules[s.n + e.n]
+      if (!r) return []
+      const g = r.if
+      const test =
+        g &&
+        `${g.not ? '!' : ''}(${
+          g.op === 'eq'
+            ? `${ref(g.a)} == ${ref(g.b)}`
+            : g.op === 'newer'
+              ? `${ref(g.a)} > ${ref(g.b)}`
+              : g.op === 'b'
+                ? ref(g.a)
+                : `${ref(g.a)} == .A`
+        })`
+      const body = g ? `if ${test} ${act(r.yes)} else ${act(r.no)}` : act(r.yes).slice(2, -2)
+      return [`    case (${pat(s, 's', body)}, ${pat(e, 'e', body)}): ${body}`]
+    }),
+  )
+  const ev = (n) => {
+    const e = m.E.find((x) => x.n === n)
+    return `.${n}${e.f.length ? `(${e.f.map((f) => `${f.n}: ${any[f.t]}`).join(', ')})` : ''}`
+  }
+  const ign = Object.entries(m.ignores).map(([k, es]) => {
+    const [tag, ...rest] = k.split(' ')
+    const want = Object.fromEntries(rest.map((r) => r.split('=')))
+    const f = m.S.find((s) => s.n === tag).f
+    const held = f.map(({ n }) => (n in want ? (n === 'b0' ? want[n] : `.${want[n]}`) : '_'))
+    return `    case .${tag}${f.length ? `(${held.join(', ')})` : ''}: [${es.map(ev).join(', ')}]`
+  })
+  const test = (c) =>
+    c.k === 'to' || c.k === 'from' || c.k === 'e'
+      ? `move.${c.k}.is("${c.n}")`
+      : `${c.k === 'job' ? '' : '!'}move.jobs.contains { $0.is("${c.n}") }`
+  const dues = Object.entries(m.due).map(([s, e]) => {
+    const f = m.S.find((x) => x.n === s).f
+    return `    case .${s}(${f.map((x) => (x.n === 'd0' ? 'let d0' : '_')).join(', ')}): [(d0, ${ev(e.n)})]`
+  })
+  const texts = (all) => `[${all.map((one) => `#"${JSON.stringify(one)}"#`).join(', ')}]`
+  return `import StateMachine
+enum ${name}: ${m.saved ? 'Saved' : ''}Machine {
+  static let proved = prove()
+  enum Kind: String, Finite { case A, B }
+  enum State: Finite { case ${list(m.S)} }
+  enum Event: Finite { case ${list(m.E)} }
+  enum Job: Finite { case ${list(m.J)} }
+  enum Law: Finite { case ${m.laws.map((l) => l.n).join(', ')} }
+  static let start = State.S0
+  static func on(_ s: State, _ e: Event, _ now: Now, _ jobs: inout [Job]) -> State {
+    switch (s, e) {
+${arms.join('\n')}
+    default: return s
+    }
+  }
+  static func due(_ s: State) -> [(Due, Event)] {
+    switch s {
+${dues.join('\n')}
+    default: []
+    }
+  }
+  static func ignores(_ s: State) -> [Event] {
+    switch s {
+${ign.join('\n')}
+    default: []
+    }
+  }
+  static func ends(_ s: State) -> Bool { [${m.ends.map((n) => `"${n}"`).join(', ')}].contains { s.is($0) } }
+  static func breaks(_ law: Law, _ move: Move<Self>) -> Bool {
+    switch law {
+${m.laws.map((l) => `    case .${l.n}: ${l.c.map(test).join(' && ')}`).join('\n')}
+    }
+  }
+${m.saved ? `  static let saved = Saved(table: "kept", states: ${texts(m.saved.states)}, jobs: ${texts(m.saved.jobs)})\n` : ''}}
+`
+}
 const said = []
 fs.mkdirSync(`${out}/mut`, { recursive: true })
+fs.mkdirSync(`${out}/swift`, { recursive: true })
 const names = []
 let tries = 0
 let refused = 0
 const kept = {}
 const WHY =
-  /.*?(PROVED|does nothing on|always answers|it breaks|nothing leaves|nothing could break|nothing leads to|no state answers|whichever id|comes again|never comes|can be saved|can owe|open any more|it throws).*/s
+  /.*?(PROVED|does nothing on|always answers|it breaks|nothing leaves|nothing could break|nothing leads to|nothing asks for|no state answers|whichever id|comes again|never comes|can be saved|can owe|open any more|it throws).*/s
 for (let i = 0; names.length < Number(count); i++) {
   seed = Number(from) * 100_003 + i * 7919 + 17
   for (let k = 0; k < 5; k++) rnd()
@@ -411,7 +515,7 @@ for (let i = 0; names.length < Number(count); i++) {
   }
   const verdict = Effect.runSync(
     Effect.match(ts(m), {
-      onSuccess: (p) => `PROVED ${p.moves}`,
+      onSuccess: (moves) => `PROVED ${moves}`,
       onFailure: (w) => `REFUSED ${w.message}`,
     }),
   )
@@ -427,22 +531,34 @@ for (let i = 0; names.length < Number(count); i++) {
   names.push(name)
   said.push(`${name} ${verdict}`)
   fs.writeFileSync(`${out}/mut/${name}.blood`, blood(m, name))
+  fs.writeFileSync(`${out}/swift/${name}.swift`, swift(m, name))
 }
 fs.writeFileSync(`${out}/said.txt`, said.map((s) => `@@${s}\n`).join(''))
 fs.writeFileSync(
   `${out}/mut/package.blood`,
-  'Package { name: "altered", entry: "altered.main", deps: [Dep { name: "machine", source: .Path { path: "../machine" } }] }\n',
+  'Package { name: "altered", entry: "altered.main", deps: [Dep { name: "machine", caps: [.Clock] }] }\n',
 )
 fs.writeFileSync(
   `${out}/mut/main.blood`,
   `namespace altered
-fn say<S: machine.Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json, E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Json, L: std.Show + std.Draw>(name: str) needs { std.sys.Stdio } {
+fn say<S: machine.Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json, E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Draw + std.Json, L: std.Show + std.Draw>(name: str) needs { std.sys.Stdio } {
     let said = try { "PROVED \${machine.prove<S, E, J, L>()?.moves()}" } catch { why => "REFUSED \${why}" }
     std.sys.Stdio.eprintln("@@$name \${said}")
 }
 fn main() { provide { std.sys.Host } {
 ${names.map((n) => `        say<${n}.State, ${n}.Event, ${n}.Job, ${n}.Law>("${n}")`).join('\n')}
     } }
+`,
+)
+fs.writeFileSync(
+  `${out}/swift/main.swift`,
+  `import Foundation
+@testable import StateMachine
+extension Finite { func \`is\`(_ name: String) -> Bool { StateMachine.name(of: self) == name } }
+func say<M: Machine>(_ name: String, _: M.Type) {
+  do { print("@@\\(name) PROVED \\(try M.check(file: ""))") } catch { print("@@\\(name) REFUSED \\(error)") }
+}
+${names.map((n) => `say("${n}", ${n}.self)`).join('\n')}
 `,
 )
 console.log(tries, 'tried', kept)

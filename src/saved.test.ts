@@ -2,7 +2,6 @@
 import { expect, it } from '@effect/vitest'
 import * as Array from 'effect/Array'
 import * as Clock from 'effect/Clock'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,7 +15,7 @@ const A = Schema.Literals(['No', 'Asked', 'Yes'])
 const B = Schema.TaggedUnion({ No: {}, Waits: { until: machine.Due }, Asked: {}, Yes: {} })
 const Told = Schema.TaggedUnion({ A: {}, B: {}, Late: {}, DidA: {}, DidB: {} })
 const Todo = Schema.TaggedUnion({ DoA: {}, DoB: {} })
-const pair = machine.prove({
+const pair = machine.make({
   state: Schema.Struct({ a: A, b: B }),
   event: Told,
   job: Todo,
@@ -27,7 +26,7 @@ const pair = machine.prove({
       return { ...s, a: 'Asked' }
     }
     if (e._tag === 'B' && s.b._tag === 'No')
-      return { ...s, b: { _tag: 'Waits', until: now.plus(Duration.seconds(30)) } }
+      return { ...s, b: { _tag: 'Waits', until: now.plus('30 seconds') } }
     if (e._tag === 'Late' && s.b._tag === 'Waits') {
       jobs.push({ _tag: 'DoB' })
       return { ...s, b: { _tag: 'Asked' } }
@@ -59,7 +58,7 @@ const pair = machine.prove({
     jobs: [{ _tag: 'DoA' }, { _tag: 'DoB' }],
   },
 })
-const Pair = Effect.runSync(pair)
+const Pair = machine.kept(pair)
 
 type Said = ReadonlyArray<ReadonlyArray<unknown>>
 type Program = 'tells A' | 'tells B' | 'ticks'
@@ -174,6 +173,11 @@ const afterwards = (w: World): string | undefined => {
     return 'it said that it was saved, and it was not'
   if (b._tag === 'Waits') return 'its time came, and nobody noticed'
   if (a === 'Asked' || b._tag === 'Asked') return 'a job is lost'
+  if (
+    !Array.some(w.all, ({ program }) => program === 'ticks') &&
+    Array.dedupe(c.did).length < c.did.length
+  )
+    return 'a job is owed twice'
   if (c.did.includes('DoA') !== (a === 'Yes') || c.did.includes('DoB') !== (b._tag === 'Yes'))
     return 'a job was done for what never happened'
   return undefined

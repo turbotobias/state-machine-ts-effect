@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
+import { refuse } from './Machine.js';
 /** It was not reached, or its answer was lost. Tell it again: what was saved already changes nothing. */
 export class Down extends Schema.TaggedError()('Down', {
     cause: Schema.Defect(),
@@ -12,6 +13,7 @@ export class Down extends Schema.TaggedError()('Down', {
 }
 /** Only these letters are ever a part of a statement. Everything else is bound. */
 export const Table = Schema.String.check(Schema.isPattern(/^[a-z_]+$/)).pipe(Schema.brand('Table'));
+export const table_of = (name) => Schema.is(Table)(name) ? name : refuse(`a table is named with a to z and _, and not ${name}`);
 /** Where rows are. */
 export class Rows extends Context.Service()('state-machine/Rows') {
 }

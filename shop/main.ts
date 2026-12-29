@@ -34,7 +34,7 @@ const Rows = Layer.suspend(() => machine.sqlite(new DatabaseSync(file)))
 
 const shop = Effect.gen(function* () {
   const from = yield* Clock.monotonicTimeNanos
-  const orders = yield* order
+  const orders = machine.kept(order)
   if (what === 'buy')
     return yield* Effect.forEach(
       Array.range(0, Number(many) - 1),
@@ -53,11 +53,12 @@ const shop = Effect.gen(function* () {
       .tick((id, job) =>
         Effect.gen(function* () {
           if (job._tag !== 'Ask') return
-          yield* Console.log(`asked ${id} ${yield* machine.text(job.ask)}`)
+          yield* Console.log(`asked ${id} ${machine.text(job.ask)}`)
           return { _tag: 'Paid', receipt: job.ask } as const
         }),
       )
       .pipe(Effect.provide(Layer.merge(Rows, Ahead(Number(who)))))
+  yield* machine.prove(order)
   yield* Console.log(`proved in ${((yield* Clock.monotonicTimeNanos) - from) / 1_000n} us`)
 })
 NodeRuntime.runMain(shop)

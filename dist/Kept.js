@@ -1,13 +1,13 @@
-/** What a machine that was proved can do: run here, or be saved and run anywhere. */
+/** A machine that is saved: any number of programs share it, and any of them may die at any moment. */
 import * as Array from 'effect/Array';
 import * as Clock from 'effect/Clock';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
-import { come_to, first_due, number_of, Sealed, Wrong, wrong_of } from './Machine.js';
-import { alone, proof_of } from './Prove.js';
-import { Down, kept } from './Rows.js';
+import { next } from './Live.js';
+import { Down, kept as rows_of, table_of } from './Rows.js';
+import { type_of } from './Shape.js';
 /** There is no row by that id. */
 export class Missing extends Schema.TaggedError()('Missing', { id: Schema.String }) {
 }
@@ -20,55 +20,26 @@ export class Undone extends Schema.TaggedError()('Undone', { left: Schema.Array(
 }
 const MINUTE = Duration.toMillis(Duration.minutes(1));
 const TRIES = 20;
-const PROVED = Symbol('proved');
-/** Tries every event in every state it can come to. Do it once, where the program starts, and in a test. */
-export const prove = (m) => Effect.try({ try: () => alone(() => proved(m)), catch: wrong_of });
-const proved = (m) => {
-    const { ask, state, job, table, kinds, moves } = proof_of(m);
-    const due = (at) => Option.map(first_due(m, at), ([time]) => number_of(time));
-    const known = (at) => kinds.has(state.kind(at));
-    /** The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept. */
-    const run = (from, e, now) => {
-        const jobs = [];
-        const tell = (s, one) => {
-            const { to, jobs: more } = ask(s, one, now, Sealed.open);
-            if (!known(to))
-                throw Unknown.make({ text: state.write(to) });
-            jobs.push(...more);
-            return to;
-        };
-        const now_at = come_to(m, from, now, tell);
-        const at = Option.isSome(e) ? tell(now_at, e.value) : now_at;
-        return { at, jobs };
-    };
-    const hold = (from) => {
-        let at = from;
-        const hear = (e) => Effect.map(Clock.currentTimeMillis, (now) => {
-            const to = run(at, e, now);
-            at = to.at;
-            return to.jobs;
-        });
-        return {
-            get state() {
-                return at;
-            },
-            /** When to call `wake`, in ms since 1970. */
-            get due() {
-                return due(at);
-            },
-            /** All whose time has come, in order, and then `e`. Gives the jobs to do. */
-            hear: (e) => hear(Option.some(e)),
-            /** All whose time has come, in order. Gives the jobs to do. Call it at `due`. */
-            wake: hear(Option.none()),
-        };
-    };
+/** How a state is kept: as JSON. */
+export const write = ({ state }, s) => type_of('a state', state).write(s);
+/** What was kept, when it is a state of this machine and nothing else. */
+export const read = ({ state }, text) => type_of('a state', state).read(text);
+/** Every one of a machine that is saved, by its id. */
+export const kept = (m) => {
+    const [state, job] = [type_of('a state', m.state), type_of('a job', m.job)];
+    const table = table_of(m.saved.table);
+    const saved = rows_of(table);
+    // Its proof found every state that it can come to in `saved`, so what is of no such kind can not be.
+    const past = Array.map(m.saved.states, (one) => 
+    // @effect-diagnostics-next-line globalJson:off It is plain JSON already.
+    Option.map(state.read(JSON.stringify(one)), state.kind));
+    const kinds = new Set(Array.getSomes(past));
+    const known = (s) => kinds.has(state.kind(s));
+    const due_of = (due) => Option.fromUndefinedOr(due);
     const opened = (one, text) => one.pipe(Effect.fromOption, Effect.mapError(() => Unknown.make({ text })));
     const open = (text) => opened(Option.filter(state.read(text), known), text);
-    const saved = table === undefined
-        ? Effect.die(Wrong.make({ message: 'it has no `saved`, so it was not proved for that' }))
-        : kept(table);
     /** Reads, moves and saves, again from the start when somebody else was first. */
-    const turn = Effect.fn('machine.turn')(function* (id, e) {
+    const turn = Effect.fn('machine.turn')(function* (id, ...told) {
         yield* Effect.annotateCurrentSpan({ table });
         const { read, save } = yield* saved;
         for (let one = 0; one < TRIES; one++) {
@@ -77,33 +48,26 @@ const proved = (m) => {
                 return yield* Missing.make({ id });
             const from = yield* open(row.value.row);
             const now = yield* Clock.currentTimeMillis;
-            const { at, jobs } = run(from, e, now);
-            const text = state.write(at);
-            if (text === row.value.row && jobs.length === 0)
-                return at;
+            const to = next(m, from, now, ...told);
+            const text = state.write(to.state);
+            // What was not proved does not happen: it stops here, before anything is kept.
+            if (!known(to.state))
+                return yield* Unknown.make({ text });
+            if (text === row.value.row && to.jobs.length === 0)
+                return to.state;
             const was = Option.some(row.value.revision);
-            if (yield* save(id, was, text, due(at), Array.map(jobs, job.write)))
-                return at;
+            if (yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write)))
+                return to.state;
         }
         return yield* Down.make({ cause: `${TRIES} others were first` });
     });
     /** What it is now, after everything whose time has come. */
-    const look = (id) => turn(id, Option.none());
+    const look = (id) => turn(id);
     /** Tells it something, after everything whose time has come. Gives what it is then. */
-    const send = (id, e) => turn(id, Option.some(e));
+    const send = (id, e) => turn(id, e);
     return {
-        [PROVED]: true,
-        /**
-         * Every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`. Keep it
-         * in the test, one on each line, so that a change to one is seen.
-         */
-        moves,
-        hold: () => hold(m.start),
-        text: (held) => state.write(held.state),
-        /** One that was kept as text, when it is something this machine can be. */
-        open: (text) => Effect.map(open(text), hold),
         /** A new one, saved. Says whether there was none by that id. */
-        create: (id) => Effect.flatMap(saved, ({ save }) => save(id, Option.none(), state.write(m.start), due(m.start), [])),
+        create: (id) => Effect.flatMap(saved, ({ save }) => save(id, Option.none(), state.write(m.start), due_of(next(m, m.start, 0).due), [])),
         send,
         look,
         /**

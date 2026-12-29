@@ -1,4 +1,4 @@
-/** What a machine that was proved can do: run here, or be saved and run anywhere. */
+/** A machine that is saved: any number of programs share it, and any of them may die at any moment. */
 import * as Array from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
@@ -6,10 +6,10 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import { come_to, first_due, number_of, Sealed, Wrong, wrong_of } from './Machine.ts'
-import type { Machine, Tagged } from './Machine.ts'
-import { alone, proof_of } from './Prove.ts'
-import { Down, kept } from './Rows.ts'
+import { next } from './Live.ts'
+import type { SavedMachine, Tagged } from './Machine.ts'
+import { Down, kept as rows_of, table_of } from './Rows.ts'
+import { type_of } from './Shape.ts'
 
 /** There is no row by that id. */
 export class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()(
@@ -31,57 +31,29 @@ export class Undone extends Schema.TaggedError<Undone, { readonly brand: unique 
 const MINUTE = Duration.toMillis(Duration.minutes(1))
 const TRIES = 20
 
-const PROVED: unique symbol = Symbol('proved')
-/** What a machine that was proved can do. `prove` alone makes it. */
-export type Proved<S, E extends Tagged, J> = ReturnType<typeof proved<S, E, J, string>>
-/** One that runs. Only its events change it. */
-export type Held<S, E extends Tagged, J> = ReturnType<Proved<S, E, J>['hold']>
+/** How a state is kept: as JSON. */
+export const write = <S>({ state }: { readonly state: Schema.Codec<S, unknown> }, s: S): string =>
+  type_of('a state', state).write(s)
+/** What was kept, when it is a state of this machine and nothing else. */
+export const read = <S>(
+  { state }: { readonly state: Schema.Codec<S, unknown> },
+  text: string,
+): Option.Option<S> => type_of('a state', state).read(text)
 
-/** Tries every event in every state it can come to. Do it once, where the program starts, and in a test. */
-export const prove = <const S, const E extends Tagged, J, L extends string>(
-  m: Machine<S, E, J, L>,
-) => Effect.try({ try: () => alone(() => proved(m)), catch: wrong_of })
+/** Every one of a machine that is saved, by its id. */
+export const kept = <S, E extends Tagged, J, L extends string>(m: SavedMachine<S, E, J, L>) => {
+  const [state, job] = [type_of('a state', m.state), type_of('a job', m.job)]
+  const table = table_of(m.saved.table)
+  const saved = rows_of(table)
+  // Its proof found every state that it can come to in `saved`, so what is of no such kind can not be.
+  const past = Array.map(m.saved.states, (one) =>
+    // @effect-diagnostics-next-line globalJson:off It is plain JSON already.
+    Option.map(state.read(JSON.stringify(one)), state.kind),
+  )
+  const kinds = new Set(Array.getSomes(past))
+  const known = (s: S) => kinds.has(state.kind(s))
+  const due_of = (due: number | undefined) => Option.fromUndefinedOr(due)
 
-const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
-  const { ask, state, job, table, kinds, moves } = proof_of(m)
-  const due = (at: S) => Option.map(first_due(m, at), ([time]) => number_of(time))
-  const known = (at: S) => kinds.has(state.kind(at))
-
-  /** The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept. */
-  const run = (from: S, e: Option.Option<E>, now: number) => {
-    const jobs: Array<J> = []
-    const tell = (s: S, one: E) => {
-      const { to, jobs: more } = ask(s, one, now, Sealed.open)
-      if (!known(to)) throw Unknown.make({ text: state.write(to) })
-      jobs.push(...more)
-      return to
-    }
-    const now_at = come_to(m, from, now, tell)
-    const at = Option.isSome(e) ? tell(now_at, e.value) : now_at
-    return { at, jobs }
-  }
-  const hold = (from: S) => {
-    let at = from
-    const hear = (e: Option.Option<E>) =>
-      Effect.map(Clock.currentTimeMillis, (now): ReadonlyArray<J> => {
-        const to = run(at, e, now)
-        at = to.at
-        return to.jobs
-      })
-    return {
-      get state(): S {
-        return at
-      },
-      /** When to call `wake`, in ms since 1970. */
-      get due(): Option.Option<number> {
-        return due(at)
-      },
-      /** All whose time has come, in order, and then `e`. Gives the jobs to do. */
-      hear: (e: E) => hear(Option.some(e)),
-      /** All whose time has come, in order. Gives the jobs to do. Call it at `due`. */
-      wake: hear(Option.none()),
-    }
-  }
   const opened = <A>(one: Option.Option<A>, text: string) =>
     one.pipe(
       Effect.fromOption,
@@ -89,12 +61,8 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
     )
   const open = (text: string) => opened(Option.filter(state.read(text), known), text)
 
-  const saved =
-    table === undefined
-      ? Effect.die(Wrong.make({ message: 'it has no `saved`, so it was not proved for that' }))
-      : kept(table)
   /** Reads, moves and saves, again from the start when somebody else was first. */
-  const turn = Effect.fn('machine.turn')(function* (id: string, e: Option.Option<E>) {
+  const turn = Effect.fn('machine.turn')(function* (id: string, ...told: ReadonlyArray<E>) {
     yield* Effect.annotateCurrentSpan({ table })
     const { read, save } = yield* saved
     for (let one = 0; one < TRIES; one++) {
@@ -102,34 +70,26 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       if (Option.isNone(row)) return yield* Missing.make({ id })
       const from = yield* open(row.value.row)
       const now = yield* Clock.currentTimeMillis
-      const { at, jobs } = run(from, e, now)
-      const text = state.write(at)
-      if (text === row.value.row && jobs.length === 0) return at
+      const to = next(m, from, now, ...told)
+      const text = state.write(to.state)
+      // What was not proved does not happen: it stops here, before anything is kept.
+      if (!known(to.state)) return yield* Unknown.make({ text })
+      if (text === row.value.row && to.jobs.length === 0) return to.state
       const was = Option.some(row.value.revision)
-      if (yield* save(id, was, text, due(at), Array.map(jobs, job.write))) return at
+      if (yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))) return to.state
     }
     return yield* Down.make({ cause: `${TRIES} others were first` })
   })
   /** What it is now, after everything whose time has come. */
-  const look = (id: string) => turn(id, Option.none())
+  const look = (id: string) => turn(id)
   /** Tells it something, after everything whose time has come. Gives what it is then. */
-  const send = (id: string, e: E) => turn(id, Option.some(e))
+  const send = (id: string, e: E) => turn(id, e)
 
   return {
-    [PROVED]: true,
-    /**
-     * Every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`. Keep it
-     * in the test, one on each line, so that a change to one is seen.
-     */
-    moves,
-    hold: () => hold(m.start),
-    text: (held: { readonly state: S }) => state.write(held.state),
-    /** One that was kept as text, when it is something this machine can be. */
-    open: (text: string) => Effect.map(open(text), hold),
     /** A new one, saved. Says whether there was none by that id. */
     create: (id: string) =>
       Effect.flatMap(saved, ({ save }) =>
-        save(id, Option.none(), state.write(m.start), due(m.start), []),
+        save(id, Option.none(), state.write(m.start), due_of(next(m, m.start, 0).due), []),
       ),
     send,
     look,
@@ -174,3 +134,5 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
     }),
   }
 }
+/** One that is saved. */
+export type Kept<S, E extends Tagged, J> = ReturnType<typeof kept<S, E, J, string>>

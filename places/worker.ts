@@ -4,7 +4,6 @@ import type {
   DurableObjectNamespace,
   DurableObjectState,
 } from '@cloudflare/workers-types'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -13,14 +12,13 @@ import * as machine from '../src/index.ts'
 import { said } from './talk.ts'
 
 /** It rings a moment after it is set. */
-const bell = machine.prove({
+const bell = machine.make({
   state: Schema.TaggedUnion({ Quiet: {}, Set: { until: machine.Due }, Rings: {}, Rung: {} }),
   event: Schema.TaggedUnion({ Set: {}, Come: {}, Heard: {} }),
   job: Schema.TaggedUnion({ Ring: {} }),
   start: { _tag: 'Quiet' },
   on: (s, e, now, jobs) => {
-    if (s._tag === 'Quiet' && e._tag === 'Set')
-      return { _tag: 'Set', until: now.plus(Duration.millis(300)) }
+    if (s._tag === 'Quiet' && e._tag === 'Set') return { _tag: 'Set', until: now.plus(300) }
     if (s._tag === 'Set' && e._tag === 'Come') {
       jobs.push({ _tag: 'Ring' })
       return { _tag: 'Rings' }
@@ -48,8 +46,8 @@ const bell = machine.prove({
     jobs: [{ _tag: 'Ring' }],
   },
 })
-const orders = Effect.runSync(order)
-const bells = Effect.runSync(bell)
+const orders = machine.kept(order)
+const bells = machine.kept(bell)
 
 /** The bank says yes to everything. */
 const tick = Effect.all(

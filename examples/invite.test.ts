@@ -4,11 +4,12 @@ import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as String from 'effect/String'
 
+import * as machine from '../src/index.ts'
 import { invite } from './invite.ts'
 
 it.effect('nobody gets in late', () =>
   Effect.gen(function* () {
-    const { moves } = yield* invite
+    const moves = yield* machine.prove(invite)
     expect(moves).toMatchInlineSnapshot(`
       "New on Send -> Sent @due + Mail
       Sent @due on Accept -> Accepted + Welcome

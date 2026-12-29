@@ -29,7 +29,7 @@ export const Job = Schema.TaggedUnion({
 
 const start: typeof Order.Type = { seat: { _tag: 'Free' }, charge: { _tag: 'Unasked' } }
 
-export const order = machine.prove({
+export const order = machine.make({
   state: Order,
   event: Event,
   job: Job,

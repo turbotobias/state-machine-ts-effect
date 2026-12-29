@@ -8,26 +8,25 @@ import * as Predicate from 'effect/Predicate';
 import * as Record from 'effect/Record';
 import * as Schema from 'effect/Schema';
 import * as String from 'effect/String';
-import { refuse, Sealed, typed } from './Machine.js';
-/** The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused. */
-export const TRIED = 4;
-const held = (mark, all) => ({
+import { Sealed, typed } from './Live.js';
+import { refuse } from './Machine.js';
+const held = (mark, look, all) => ({
     name: 'an id',
-    look: typeof all[0],
-    size: all.length,
-    all: () => all,
+    look,
+    size: (tried) => all(tried).length,
+    all,
+    most: (of) => (of === mark ? 1 : 0),
     cases: [],
     copy: (one, each, name) => each(one, mark, name),
 });
 const HELD = {
-    'state-machine/Id': held('#', ['a', 'b', 'c', 'd']),
-    'state-machine/Turn': held('~', [1, 2, 3, 4]),
-    'state-machine/Due': held('@', [0]),
+    'state-machine/Id': held('#', 'string', ({ ids }) => ids),
+    'state-machine/Turn': held('~', 'number', ({ turns }) => turns),
+    'state-machine/Due': held('@', 'number', () => [0]),
 };
 const word = (is) => ({
-    ...held('', [is]),
+    ...held('', `${typeof is} (${globalThis.String(is)})`, () => [is]),
     name: globalThis.String(is),
-    look: `${typeof is} (${globalThis.String(is)})`,
 });
 const get = (one, name) => Predicate.hasProperty(one, name) ? one[name] : undefined;
 const NOTHING = [{}];
@@ -36,8 +35,9 @@ const struct = (fields) => {
     return {
         name: tag,
         look: `{${tag}}`,
-        size: Number.multiplyAll(Array.map(fields, ([, { size }]) => size)),
-        all: () => Array.reduce(fields, NOTHING, (all, [name, of]) => Array.flatMap(all, (one) => Array.map(of.all(), (value) => ({ ...one, [name]: value })))),
+        size: (tried) => Number.multiplyAll(Array.map(fields, ([, { size }]) => size(tried))),
+        all: (tried) => Array.reduce(fields, NOTHING, (all, [name, of]) => Array.flatMap(all, (one) => Array.map(of.all(tried), (value) => ({ ...one, [name]: value })))),
+        most: (mark) => Number.sumAll(Array.map(fields, ([, { most }]) => most(mark))),
         cases: Array.flatMap(fields, ([, { cases }]) => cases),
         copy: (one, each, _, met) => {
             const copied = Array.map(fields, ([name, of]) => [name, of.copy(get(one, name), each, name, met)]);
@@ -59,8 +59,9 @@ const union = (what, of) => {
     return {
         name: '',
         look: '',
-        size: Number.sumAll(Array.map(of, ({ size }) => size)),
-        all: () => Array.flatMap(of, (one) => one.all()),
+        size: (tried) => Number.sumAll(Array.map(of, ({ size }) => size(tried))),
+        all: (tried) => Array.flatMap(of, (one) => one.all(tried)),
+        most: (mark) => Math.max(0, ...Array.map(of, ({ most }) => most(mark))),
         cases: Array.flatMap(of, (one) => String.startsWith('boolean')(one.look) ? [] : [one, ...one.cases]),
         copy: (one, each, name, met) => {
             const is = Array.findFirst(of, ({ look }) => looks(one).includes(look));
@@ -72,7 +73,7 @@ const union = (what, of) => {
     };
 };
 /** `what` is a state, an event or a job. */
-const shape_of = (what, schema, most) => {
+const shape_of = (what, schema) => {
     const endless = `${what} holds a number or a text with no end: name what it can be, with Schema.Literals`;
     const known = new Map();
     const read = (ast) => {
@@ -82,7 +83,10 @@ const shape_of = (what, schema, most) => {
     };
     const one = (ast) => {
         const [first, ...others] = read(ast);
-        return first !== undefined && others.length === 0 ? first : union(what, read(ast));
+        const lone = others.length === 0 ? first : undefined;
+        // With a tag it is one of a kind, even when it is the only one.
+        const tagged = String.startsWith('{')(lone?.look ?? '') && lone?.look !== '{}';
+        return lone === undefined || tagged ? union(what, read(ast)) : lone;
     };
     const any_of = (ast) => {
         if (ast.checks !== undefined)
@@ -111,26 +115,25 @@ const shape_of = (what, schema, most) => {
                 return refuse(endless);
         }
     };
-    const shape = one(Schema.toType(schema).ast);
-    return shape.size > most ? refuse(endless) : shape;
+    return one(Schema.toType(schema).ast);
 };
 export const is_id = String.startsWith('#');
 export const is_turn = String.startsWith('~');
 export const lines = Array.join('\n');
-const numbered = (mark, order) => (all) => {
+export const numbered = (mark, order) => (all) => {
     const is = String.startsWith(mark);
     const held = Array.sort(Array.dedupe(Array.filter(all, is)), order);
     return Array.map(all, (one) => (is(one) ? `${mark}${held.indexOf(one) + 1}` : one));
 };
 /** The same for two that differ only in which ids they hold: they are told apart by which comes first. */
 export const same_ids = numbered('#', () => 0);
-const age = Order.mapInput(Number.Order, (one) => globalThis.Number(String.slice(1)(one)));
+export const age = Order.mapInput(Number.Order, (one) => globalThis.Number(String.slice(1)(one)));
 /** And turns by which is older. */
 export const renamed = flow(same_ids, numbered('~', age));
 /** For people: without what is not so. */
 export const said = (all) => Array.join(Array.filter(all, Predicate.not(String.startsWith('!'))), ' ');
-export const type_of = (what, schema, most = Infinity) => {
-    const shape = shape_of(what, schema, most);
+export const type_of = (what, schema) => {
+    const shape = shape_of(what, schema);
     const codec = Schema.fromJsonString(schema);
     const [encode, decode] = [Schema.encodeOption(codec), Schema.decodeOption(codec)];
     const copy = (one, each) => typed(Schema.is(schema), shape.copy(one, each, '', () => { }));
@@ -156,7 +159,12 @@ export const type_of = (what, schema, most = Infinity) => {
     };
     return {
         cases: shape.cases,
-        all: () => Array.map(shape.all(), (one) => copy(one, Sealed.open)),
+        size: shape.size,
+        /** Every value there is, with these ids and turns in it. */
+        all: (tried, most) => shape.size(tried) > most
+            ? refuse(`${what} can be more than ${most} things: too much at once`)
+            : Array.map(shape.all(tried), (one) => copy(one, Sealed.open)),
+        most: shape.most,
         copy,
         words,
         /** The same for two that differ only in which ids and turns they hold. */

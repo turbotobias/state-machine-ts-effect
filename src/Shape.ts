@@ -10,7 +10,8 @@ import * as Schema from 'effect/Schema'
 import type * as SchemaAST from 'effect/SchemaAST'
 import * as String from 'effect/String'
 
-import { refuse, Sealed, typed } from './Machine.ts'
+import { Sealed, typed } from './Live.ts'
+import { refuse } from './Machine.ts'
 
 /** An id, a turn, a time; and any other word. */
 type Mark = '#' | '~' | '@' | ''
@@ -20,33 +21,38 @@ export interface Shape {
   readonly name: string
   /** What tells it from the others that it could be. */
   readonly look: string
-  readonly size: number
-  readonly all: () => ReadonlyArray<unknown>
+  readonly size: (tried: Tried) => number
+  readonly all: (tried: Tried) => ReadonlyArray<unknown>
+  /** How many ids or turns it can hold at once. */
+  readonly most: (mark: Mark) => number
   /** Every case there is in it. A yes or no is none. */
   readonly cases: ReadonlyArray<Shape>
   /** The same value, with `each` in place of every word, and nothing in it that can be changed. */
   readonly copy: (held: unknown, each: Each, name: string, met: (one: Shape) => void) => unknown
 }
 
-/** The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused. */
-export const TRIED = 4
-const held = (mark: Mark, all: ReadonlyArray<unknown>): Shape => ({
+/** The ids and the turns that a value is tried with. */
+export interface Tried {
+  readonly ids: ReadonlyArray<string>
+  readonly turns: ReadonlyArray<number>
+}
+const held = (mark: Mark, look: string, all: (tried: Tried) => ReadonlyArray<unknown>): Shape => ({
   name: 'an id',
-  look: typeof all[0],
-  size: all.length,
-  all: () => all,
+  look,
+  size: (tried) => all(tried).length,
+  all,
+  most: (of) => (of === mark ? 1 : 0),
   cases: [],
   copy: (one, each, name) => each(one, mark, name),
 })
 const HELD: Readonly<Record<string, Shape>> = {
-  'state-machine/Id': held('#', ['a', 'b', 'c', 'd']),
-  'state-machine/Turn': held('~', [1, 2, 3, 4]),
-  'state-machine/Due': held('@', [0]),
+  'state-machine/Id': held('#', 'string', ({ ids }) => ids),
+  'state-machine/Turn': held('~', 'number', ({ turns }) => turns),
+  'state-machine/Due': held('@', 'number', () => [0]),
 }
 const word = (is: SchemaAST.LiteralValue | null): Shape => ({
-  ...held('', [is]),
+  ...held('', `${typeof is} (${globalThis.String(is)})`, () => [is]),
   name: globalThis.String(is),
-  look: `${typeof is} (${globalThis.String(is)})`,
 })
 
 const get = (one: unknown, name: string) =>
@@ -57,11 +63,14 @@ const struct = (fields: ReadonlyArray<readonly [name: string, of: Shape]>): Shap
   return {
     name: tag,
     look: `{${tag}}`,
-    size: Number.multiplyAll(Array.map(fields, ([, { size }]) => size)),
-    all: () =>
+    size: (tried) => Number.multiplyAll(Array.map(fields, ([, { size }]) => size(tried))),
+    all: (tried) =>
       Array.reduce(fields, NOTHING, (all, [name, of]) =>
-        Array.flatMap(all, (one) => Array.map(of.all(), (value) => ({ ...one, [name]: value }))),
+        Array.flatMap(all, (one) =>
+          Array.map(of.all(tried), (value) => ({ ...one, [name]: value })),
+        ),
       ),
+    most: (mark) => Number.sumAll(Array.map(fields, ([, { most }]) => most(mark))),
     cases: Array.flatMap(fields, ([, { cases }]) => cases),
     copy: (one, each, _, met) => {
       const copied = Array.map(
@@ -87,8 +96,9 @@ const union = (what: string, of: ReadonlyArray<Shape>): Shape => {
   return {
     name: '',
     look: '',
-    size: Number.sumAll(Array.map(of, ({ size }) => size)),
-    all: () => Array.flatMap(of, (one) => one.all()),
+    size: (tried) => Number.sumAll(Array.map(of, ({ size }) => size(tried))),
+    all: (tried) => Array.flatMap(of, (one) => one.all(tried)),
+    most: (mark) => Math.max(0, ...Array.map(of, ({ most }) => most(mark))),
     cases: Array.flatMap(of, (one) =>
       String.startsWith('boolean')(one.look) ? [] : [one, ...one.cases],
     ),
@@ -103,7 +113,7 @@ const union = (what: string, of: ReadonlyArray<Shape>): Shape => {
 }
 
 /** `what` is a state, an event or a job. */
-const shape_of = (what: string, schema: Schema.Constraint, most: number): Shape => {
+const shape_of = (what: string, schema: Schema.Constraint): Shape => {
   const endless = `${what} holds a number or a text with no end: name what it can be, with Schema.Literals`
   const known = new Map<SchemaAST.AST, ReadonlyArray<Shape>>()
   const read = (ast: SchemaAST.AST): ReadonlyArray<Shape> => {
@@ -113,7 +123,10 @@ const shape_of = (what: string, schema: Schema.Constraint, most: number): Shape 
   }
   const one = (ast: SchemaAST.AST): Shape => {
     const [first, ...others] = read(ast)
-    return first !== undefined && others.length === 0 ? first : union(what, read(ast))
+    const lone = others.length === 0 ? first : undefined
+    // With a tag it is one of a kind, even when it is the only one.
+    const tagged = String.startsWith('{')(lone?.look ?? '') && lone?.look !== '{}'
+    return lone === undefined || tagged ? union(what, read(ast)) : lone
   }
   const any_of = (ast: SchemaAST.AST): ReadonlyArray<Shape> => {
     if (ast.checks !== undefined)
@@ -144,21 +157,23 @@ const shape_of = (what: string, schema: Schema.Constraint, most: number): Shape 
         return refuse(endless)
     }
   }
-  const shape = one(Schema.toType(schema).ast)
-  return shape.size > most ? refuse(endless) : shape
+  return one(Schema.toType(schema).ast)
 }
 
 export const is_id = String.startsWith('#')
 export const is_turn = String.startsWith('~')
 export const lines = Array.join('\n')
-const numbered = (mark: Mark, order: Order.Order<string>) => (all: ReadonlyArray<string>) => {
-  const is = String.startsWith(mark)
-  const held = Array.sort(Array.dedupe(Array.filter(all, is)), order)
-  return Array.map(all, (one) => (is(one) ? `${mark}${held.indexOf(one) + 1}` : one))
-}
+export const numbered =
+  (mark: Mark, order: Order.Order<string>) => (all: ReadonlyArray<string>) => {
+    const is = String.startsWith(mark)
+    const held = Array.sort(Array.dedupe(Array.filter(all, is)), order)
+    return Array.map(all, (one) => (is(one) ? `${mark}${held.indexOf(one) + 1}` : one))
+  }
 /** The same for two that differ only in which ids they hold: they are told apart by which comes first. */
 export const same_ids = numbered('#', () => 0)
-const age = Order.mapInput(Number.Order, (one: string) => globalThis.Number(String.slice(1)(one)))
+export const age = Order.mapInput(Number.Order, (one: string) =>
+  globalThis.Number(String.slice(1)(one)),
+)
 /** And turns by which is older. */
 export const renamed = flow(same_ids, numbered('~', age))
 /** For people: without what is not so. */
@@ -167,8 +182,8 @@ export const said = (all: ReadonlyArray<string>): string =>
 
 /** All that is asked of a type. */
 export type Type<A> = ReturnType<typeof type_of<A>>
-export const type_of = <A>(what: string, schema: Schema.Codec<A, unknown>, most = Infinity) => {
-  const shape = shape_of(what, schema, most)
+export const type_of = <A>(what: string, schema: Schema.Codec<A, unknown>) => {
+  const shape = shape_of(what, schema)
   const codec = Schema.fromJsonString(schema)
   const [encode, decode] = [Schema.encodeOption(codec), Schema.decodeOption(codec)]
   const copy = (one: unknown, each: Each): A =>
@@ -194,7 +209,13 @@ export const type_of = <A>(what: string, schema: Schema.Codec<A, unknown>, most 
   }
   return {
     cases: shape.cases,
-    all: () => Array.map(shape.all(), (one) => copy(one, Sealed.open)),
+    size: shape.size,
+    /** Every value there is, with these ids and turns in it. */
+    all: (tried: Tried, most: number) =>
+      shape.size(tried) > most
+        ? refuse(`${what} can be more than ${most} things: too much at once`)
+        : Array.map(shape.all(tried), (one) => copy(one, Sealed.open)),
+    most: shape.most,
     copy,
     words,
     /** The same for two that differ only in which ids and turns they hold. */

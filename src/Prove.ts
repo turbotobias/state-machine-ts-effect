@@ -1,16 +1,18 @@
 /** The proof: every event in every state there is, every law, and nothing left unsaid. */
 import * as Array from 'effect/Array'
-import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as String from 'effect/String'
 
-import { come_to, Due, looks_at, number_of, refuse, Sealed, typed, wrong_of } from './Machine.ts'
+import { at, come_to, is_due, ms_of, number_of, Sealed, SURE, typed } from './Live.ts'
+import type { Time } from './Live.ts'
+import { looks_at, refuse, wrong_of } from './Machine.ts'
 import type { Machine, Move, Tagged } from './Machine.ts'
-import { Table } from './Rows.ts'
-import { is_id, is_turn, lines, renamed, said, same_ids, TRIED, type_of } from './Shape.ts'
-import type { Each, Shape, Type } from './Shape.ts'
+import { table_of } from './Rows.ts'
+import { age, is_id, is_turn, lines, numbered, renamed, said, type_of } from './Shape.ts'
+import type { Each, Shape, Tried, Type } from './Shape.ts'
 
 /**
  * Everything there is, from `starts` and on, the nearest first. `next` says what each leads to, or refuses it: then the
@@ -61,25 +63,45 @@ export const alone = <A>(run: () => A): A => {
 }
 
 /** One event in one state, and what comes of it. */
-interface Tried<S, E, J> extends Move<S, E, J> {
+interface Answer<S, E, J> extends Move<S, E, J> {
   readonly nothing: boolean
   readonly on: ReadonlyArray<string>
   readonly then: string
 }
-/** Tries every event in every state it can come to. Throws `Wrong`. What it leaves is all that a program needs. */
+/** Tries every event in every state it can come to. Throws `Wrong`, or gives every move there is. */
 export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
-  const state = type_of('a state', m.state, 100_000)
-  const event = type_of('an event', m.event, 5_000)
+  const state = type_of('a state', m.state)
+  const event = type_of('an event', m.event)
   const job = type_of('a job', m.job)
   const due = (s: S) => m.due?.(s) ?? []
-  const events = event.all()
+  // A machine can only ask whether two ids are the same, and which of two turns is newer. So a state holds the first ids there
+  // are, and its turns have room before, between and after them for all that an event brings. That is every way there is.
+  const letters = 'abcdefghijklmnopqrstuvwxyz'
+  const room = event.most('~') + 1
+  const tried: Tried = {
+    ids: Array.makeBy(Math.max(2, state.most('#') + event.most('#')), (i) => letters[i] ?? `a${i}`),
+    turns: Array.range(1, Math.max(2, (state.most('~') + 1) * room - 1)),
+  }
+  const rank = (word = '') => Number(String.slice(1)(word))
+  const placed = (s: S): S => {
+    const words = state.words(s)
+    const ids = Array.dedupe(Array.filter(words, is_id))
+    const turns = numbered('~', age)(words)
+    return state.copy(s, (held, mark) => {
+      if (mark === '#') return tried.ids[ids.indexOf(`#${globalThis.String(held)}`)]
+      return mark === '~' ? rank(turns[words.indexOf(`~${globalThis.String(held)}`)]) * room : held
+    })
+  }
+  const events = event.all(tried, 5_000)
   const laws = Record.toEntries(m.breaks)
 
+  const seal = (held: unknown) =>
+    new Sealed(held, () => looks_at('what an id, a turn or a time holds'))
   const seals = new Map<unknown, Sealed>()
   /** Nobody can look into it, and no time is the same as another. */
   const sealed: Each = (held, mark) => {
-    if (mark === '' || mark === '@') return mark === '' ? held : new Sealed(held)
-    const one = seals.get(held) ?? new Sealed(held)
+    if (mark === '' || mark === '@') return mark === '' ? held : seal(held)
+    const one = seals.get(held) ?? seal(held)
     seals.set(held, one)
     return one
   }
@@ -87,8 +109,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   const stopped: Each = (held, mark) => (mark === '@' ? 0 : held)
   const ask = (s: S, e: E, ms: number, each: Each) => {
     const jobs: Array<J> = []
-    const plus = (time: Duration.Input) =>
-      typed(Schema.is(Due), each(ms + Duration.toMillis(time), '@', ''))
+    const plus = (time: Time) => typed(is_due, each(number_of(at(ms + ms_of(time))), '@', ''))
     const to = m.on(state.copy(s, each), event.copy(e, each), { plus }, jobs)
     return {
       to: state.copy(to, Sealed.open),
@@ -101,7 +122,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
     ...Array.flatMap(jobs, (one) => ['+', ...job.words(one)]),
   ]
   /** Asked with what can not be looked into, again a minute later, and when all times are one: it has to say the same. */
-  const move = (from: S, e: E): Tried<S, E, J> => {
+  const move = (from: S, e: E): Answer<S, E, J> => {
     const one = ask(from, e, 0, sealed)
     const again = ask(from, e, 60_000, Sealed.open)
     const [on, then] = [event.words(e), lines(says(one))]
@@ -110,16 +131,22 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
     const nothing = again.jobs.length === 0 && state.write(again.to) === state.write(from)
     return { from, e, ...one, nothing, on, then }
   }
-  const moves_on = (one: Tried<S, E, J>) =>
+  const moves_on = (one: Answer<S, E, J>) =>
     lines(state.words(one.to)) !== lines(state.words(one.from))
-  /** Whether an id in the event makes no difference to what it does. */
-  const for_any = (one: Tried<S, E, J>, all: ReadonlyArray<Tried<S, E, J>>) =>
-    Array.some(one.on, (word, i) => {
-      if (!is_id(word) && !is_turn(word)) return false
-      const rest = ({ on }: Tried<S, E, J>) => lines(Array.remove(on, i))
-      const others = Array.filter(all, (it) => it.on[i] !== word && rest(it) === rest(one))
-      return others.length > 0 && Array.every(others, ({ then }) => then === one.then)
-    })
+  /** Those where an id or a turn in the event makes no difference: with any other in its place it goes the same way. */
+  const for_any = (all: ReadonlyArray<Answer<S, E, J>>) => {
+    const same = new Set<Answer<S, E, J>>()
+    for (let i = 0; i < Math.max(0, ...Array.map(all, ({ on }) => on.length)); i++) {
+      const marked = Array.filter(all, ({ on: { [i]: word = '' } }) => is_id(word) || is_turn(word))
+      const alike = Array.groupBy(marked, ({ on }) =>
+        lines(Array.map(on, (word, at) => (at === i ? '' : word))),
+      )
+      for (const some of Record.values(alike))
+        if (some.length > 1 && Array.every(some, ({ then }) => then === some[0].then))
+          for (const one of some) same.add(one)
+    }
+    return same
+  }
   /** Refuses what opens as something else than what it was when it was saved. */
   const comes_back = <A>(type: Type<A>, one: A, name: string) => {
     const same = (again: A) =>
@@ -129,7 +156,7 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   }
 
   /** Everything that has to be so in one state. Gives all that can come of it. */
-  const right = (s: S): ReadonlyArray<Tried<S, E, J>> => {
+  const right = (s: S): ReadonlyArray<Answer<S, E, J>> => {
     const here = said(state.words(s))
     comes_back(state, s, here)
     // It is `now`, and stays so: all that has come by then has to come to an end.
@@ -143,17 +170,15 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
       })
     }
     const all = Array.map(events, (e) => move(s, e))
+    const any = for_any(all)
     for (const one of all) {
       const to = state.words(one.to)
       const on = `${here} on ${said(one.on)} -> ${said(to)}`
       for (const [law, breaks] of laws) if (breaks(one)) refuse(`it breaks ${law}: ${on}`)
       if (due(one.to).length !== Array.filter(to, (word) => word === '@due').length)
         refuse(`it holds a time that never comes: ${on}`)
-      const held = [...state.words(s), ...one.on]
-      if (Math.max(Array.filter(held, is_id).length, Array.filter(held, is_turn).length) > TRIED)
-        refuse(`more ids at once than the ${TRIED} it is tried with: ${on}`)
       for (const each of one.jobs) comes_back(job, each, `the job ${said(job.words(each))}`)
-      if (moves_on(one) && for_any(one, all))
+      if (moves_on(one) && any.has(one))
         refuse(`it goes the same way whichever id it says, so compare it or keep it: ${on}`)
     }
     const silent = Array.flatMap(all, ({ nothing, e }): ReadonlyArray<string> =>
@@ -171,9 +196,19 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
     return all
   }
 
-  const table = m.saved?.table
-  if (table !== undefined && !Schema.is(Table)(table))
-    return refuse(`a table is named with a to z and _, and not ${table}`)
+  /** Every state, right or wrong, with as many ids and turns as there is room for. */
+  const mistaken = () => {
+    const { ids, turns } = tried
+    const fewer = (most: number): Tried => ({
+      ids: Array.take(ids, most),
+      turns: Array.filter(turns, (_, i) => i % Math.ceil(turns.length / most) === 0),
+    })
+    let few = Math.max(ids.length, turns.length)
+    while (few > 2 && state.size(fewer(few)) > 20_000) few--
+    return state.all(fewer(few), 200_000)
+  }
+
+  const table = m.saved && table_of(m.saved.table)
   /** Everything that was ever written has to open. Gives it, and refuses what can be written and is not in it. */
   const saved = <A>(type: Type<A>, was: ReadonlyArray<Schema.Json> = [], can: string) => {
     const past = Array.map(was, (each) => {
@@ -196,16 +231,12 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   const rows = saved(state, m.saved?.states, 'be saved as')
   const owed = saved(job, m.saved?.jobs, 'owe')
 
-  const all: Array<Tried<S, E, J>> = []
-  const states = explore(
-    [m.start, ...rows.past],
-    (s) => lines(same_ids(state.words(s))),
-    (s) => {
-      const moves = right(s)
-      all.push(...moves)
-      return Array.map(moves, (one) => [said(one.on), one.to])
-    },
-  )
+  const all: Array<Answer<S, E, J>> = []
+  const states = explore([m.start, ...rows.past], state.kind, (s) => {
+    const moves = right(placed(s))
+    all.push(...moves)
+    return Array.map(moves, (one) => [said(one.on), one.to])
+  })
   rows.holds(states)
   owed.holds(Array.flatMap(all, ({ jobs }) => jobs))
   const real = Array.filter(all, (one) => !one.nothing)
@@ -215,22 +246,40 @@ export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S,
   const met = new Set<Shape>()
   for (const s of states) state.words(s, (one) => met.add(one))
   for (const one of state.cases) if (!met.has(one)) refuse(`nothing leads to ${one.name}`)
+  const asked = new Set<Shape>()
+  for (const { jobs } of all) for (const one of jobs) job.words(one, (is) => asked.add(is))
+  for (const one of job.cases) if (!asked.has(one)) refuse(`nothing asks for ${one.name}`)
   // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
   const mistakes = [
-    ...Array.map(state.all(), (to) => ({ to })),
+    ...Array.map(mistaken(), (to) => ({ to })),
     ...Array.map(all, ({ jobs }) => ({ jobs })),
   ]
   for (const [law, breaks] of laws)
     if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))
       refuse(`nothing could break ${law}: it says nothing`)
-  const line = (one: Tried<S, E, J>) =>
+  const line = (one: Answer<S, E, J>) =>
     said(renamed([...state.words(one.from), 'on', ...one.on, '->', ...says(one)]))
-  return {
-    ask,
-    state,
-    job,
-    table,
-    kinds: new Set(Array.map(states, state.kind)),
-    moves: lines(Array.dedupe(Array.map(real, line))),
+  return lines(Array.dedupe(Array.map(real, line)))
+}
+
+/**
+ * Tries every event in every state it can come to, in a test. Fails with what is wrong and the shortest way there, or gives
+ * every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`: keep them in the
+ * test, one on each line, so that a change to one is seen.
+ */
+export const prove = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) =>
+  Effect.try({ try: () => alone(() => proof_of(m)), catch: wrong_of })
+
+/** Checks the types of a machine. Anywhere but in production it is proved too, the first time that it runs. */
+export const make = <const S, const E extends Tagged, J, L extends string, M>(
+  m: M & Machine<S, E, J, L>,
+): M & Machine<S, E, J, L> => {
+  // @effect-diagnostics-next-line processEnv:off A bundler puts the word there, and leaves the proof out of what is released.
+  if (process.env.NODE_ENV === 'production') return m
+  let sure = false
+  const prove_once = () => {
+    if (!sure) alone(() => proof_of(m))
+    sure = true
   }
+  return { ...m, [SURE]: prove_once }
 }

@@ -1,0 +1,76 @@
+import { expect, it } from '@effect/vitest'
+import * as Array from 'effect/Array'
+
+import * as machine from '../src/index.ts'
+import { order } from './order.ts'
+
+const MINUTE = 60_000
+/** A clock that goes when it is told, and rings what it was asked to. */
+const clock = () => {
+  let now = 0
+  let asked: ReadonlyArray<{ readonly at: number; readonly run: () => void }> = []
+  const waits: Array<number> = []
+  const go = (ms: number) => {
+    now += ms
+    const come = Array.filter(asked, ({ at }) => at <= now)
+    asked = Array.filter(asked, ({ at }) => at > now)
+    for (const { run } of come) run()
+  }
+  const wait = (ms: number, run: () => void) => {
+    waits.push(ms)
+    const one = { at: now + ms, run }
+    asked = [...asked, one]
+    return () => void (asked = Array.filter(asked, (it) => it !== one))
+  }
+  return { hands: { now: () => now, wait }, go, waits, set: () => asked.length }
+}
+
+it('one that a page shows wakes by itself, and says so', () => {
+  const { hands, go, set } = clock()
+  const seat = machine.live(order, () => {}, { hands })
+  const seen: Array<string> = []
+  const end = seat.subscribe(() => seen.push(seat.state.seat._tag))
+  seat.hear({ _tag: 'Hold' })
+  // It changes nothing, so nobody is told.
+  seat.hear({ _tag: 'Hold' })
+  go(15 * MINUTE)
+  end()
+  seat.hear({ _tag: 'Hold' })
+  expect([seen, set()]).toEqual([['Held', 'Free'], 1])
+})
+it('it is stopped, and starts again', () => {
+  const { hands, go, set } = clock()
+  const seat = machine.live(order, () => {}, { hands })
+  seat.hear({ _tag: 'Hold' })
+  seat.stop()
+  seat.hear({ _tag: 'Hold' })
+  go(20 * MINUTE)
+  expect([seat.state.seat._tag, set()]).toEqual(['Held', 0])
+  seat.wake()
+  expect(seat.state.seat._tag).toBe('Free')
+})
+it('jobs are done in the order they came', () => {
+  const did: Array<string> = []
+  const seat = machine.live(
+    order,
+    (job) => {
+      if (job._tag === 'Ask') seat.hear({ _tag: 'Leave' })
+      did.push(job._tag === 'Say' ? job.why : job._tag)
+    },
+    { hands: clock().hands },
+  )
+  seat.hear({ _tag: 'Hold' })
+  seat.hear({ _tag: 'Pay', ask: machine.id('1') })
+  expect(did).toEqual(['Ask', 'OnItsWay'])
+})
+it('a clock that was set back is waited for again', () => {
+  const { hands, waits } = clock()
+  let rings = () => {}
+  const seat = machine.live(order, () => {}, {
+    hands: { ...hands, wait: (ms, run) => (hands.wait(ms, run), (rings = run), () => {}) },
+  })
+  seat.hear({ _tag: 'Hold' })
+  // It rings, and it is still too early.
+  rings()
+  expect([seat.state.seat._tag, waits]).toEqual(['Held', [15 * MINUTE, 15 * MINUTE]])
+})

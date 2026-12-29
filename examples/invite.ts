@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 
 import * as machine from '../src/index.ts'
 
-export const invite = machine.prove({
+export const invite = machine.make({
   state: Schema.TaggedUnion({ New: {}, Sent: { until: machine.Due }, Accepted: {}, Expired: {} }),
   event: Schema.TaggedUnion({ Send: {}, Accept: {}, Late: {} }),
   job: Schema.TaggedUnion({ Mail: {}, Welcome: {} }),

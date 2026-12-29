@@ -1,6 +1,5 @@
-import * as Option from 'effect/Option';
+import * as Effect from 'effect/Effect';
 import type { Machine, Tagged } from './Machine.js';
-import type { Each, Shape } from './Shape.js';
 /**
  * Everything there is, from `starts` and on, the nearest first. `next` says what each leads to, or refuses it: then the
  * steps that led there are told.
@@ -8,31 +7,13 @@ import type { Each, Shape } from './Shape.js';
 export declare const explore: <N>(starts: ReadonlyArray<N>, key: (node: N) => string, next: (node: N) => ReadonlyArray<readonly [step: string, to: N]>) => ReadonlyArray<N>;
 /** What Blood's compiler refuses, taken away for as long as `run` takes: nothing else runs meanwhile. */
 export declare const alone: <A>(run: () => A) => A;
-/** Tries every event in every state it can come to. Throws `Wrong`. What it leaves is all that a program needs. */
-export declare const proof_of: <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
-    ask: (s: S, e: E, ms: number, each: Each) => {
-        to: S;
-        jobs: J[];
-    };
-    state: {
-        cases: readonly Shape[];
-        all: () => S[];
-        copy: (one: unknown, each: Each) => S;
-        words: (one: S, met?: (one: Shape) => void) => ReadonlyArray<string>;
-        kind: (one: S) => string;
-        write: (one: S) => string;
-        read: (text: string) => Option.Option<S>;
-    };
-    job: {
-        cases: readonly Shape[];
-        all: () => J[];
-        copy: (one: unknown, each: Each) => J;
-        words: (one: J, met?: (one: Shape) => void) => ReadonlyArray<string>;
-        kind: (one: J) => string;
-        write: (one: J) => string;
-        read: (text: string) => Option.Option<J>;
-    };
-    table: (string & import("effect/Brand").Brand<"Table">) | undefined;
-    kinds: Set<string>;
-    moves: string;
-};
+/** Tries every event in every state it can come to. Throws `Wrong`, or gives every move there is. */
+export declare const proof_of: <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => string;
+/**
+ * Tries every event in every state it can come to, in a test. Fails with what is wrong and the shortest way there, or gives
+ * every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`: keep them in the
+ * test, one on each line, so that a change to one is seen.
+ */
+export declare const prove: <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => Effect.Effect<string, import("./Machine.ts").Wrong, never>;
+/** Checks the types of a machine. Anywhere but in production it is proved too, the first time that it runs. */
+export declare const make: <const S, const E extends Tagged, J, L extends string, M>(m: M & Machine<S, E, J, L>) => M & Machine<S, E, J, L>;

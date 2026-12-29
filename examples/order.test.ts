@@ -8,10 +8,10 @@ import { DatabaseSync } from 'node:sqlite'
 import * as machine from '../src/index.ts'
 import { order } from './order.ts'
 
-const orders = Effect.runSync(order)
+const orders = machine.kept(order)
 
 it('nobody pays for nothing, and nobody sits for free', () => {
-  expect(orders.moves).toMatchInlineSnapshot(`
+  expect(Effect.runSync(machine.prove(order))).toMatchInlineSnapshot(`
     "Free Unasked on Hold -> Held @due Unasked
     Free Unasked on Pay #1 -> Free Unasked + Say NoSeat
     Free Unasked on Paid #1 -> Free Unasked + GiveBack #1
@@ -49,10 +49,9 @@ const gives = <A, X, R>(what: Effect.Effect<A, X, R>, wanted: unknown) =>
 /** The bank says yes to everything, and `asked` keeps what it was asked. */
 const bank = (asked: Array<string>) =>
   orders.tick((id, job) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       if (job._tag !== 'Ask') return
-      const ask = yield* machine.text(job.ask)
-      asked.push(`${id} ${ask}`)
+      asked.push(`${id} ${machine.text(job.ask)}`)
       return { _tag: 'Paid', receipt: job.ask } as const
     }),
   )
@@ -89,18 +88,19 @@ it.effect('a hold runs out by itself', () =>
   }),
 )
 
-it.effect('and where it is held, with nothing saved', () =>
-  Effect.gen(function* () {
-    const seat = orders.hold()
-    yield* gives(seat.hear({ _tag: 'Hold' }), [])
-    expect(seat.due).toEqual(Option.some(15 * 60_000))
-    yield* TestClock.adjust(Duration.minutes(15))
-    // Too late: it ran out first, and only then was it told.
-    const late = seat.hear({ _tag: 'Pay', ask: machine.id('ask 1') })
-    yield* gives(late, [{ _tag: 'Say', why: 'NoSeat' }])
-    expect(seat.state.seat._tag).toBe('Free')
-  }),
-)
+it('and where it is held, with nothing saved', () => {
+  const minutes = 60_000
+  const held = machine.next(order, order.start, 0, { _tag: 'Hold' })
+  expect([held.jobs, held.due]).toEqual([[], 15 * minutes])
+  // Too late: it ran out first, and only then was it told.
+  const late = { _tag: 'Pay', ask: machine.id('ask 1') } as const
+  const after = machine.next(order, held.state, 15 * minutes, late)
+  expect(after.jobs).toEqual([{ _tag: 'Say', why: 'NoSeat' }])
+  expect(after.state.seat._tag).toBe('Free')
+  const text = machine.write(order, after.state)
+  expect(machine.read(order, text)).toEqual(Option.some(after.state))
+  expect(machine.read(order, text.replace('{', '{"x":1,'))).toEqual(Option.none())
+})
 
 it.effect('one that cannot be opened stops nothing else, and is told', () =>
   Effect.gen(function* () {
@@ -108,21 +108,48 @@ it.effect('one that cannot be opened stops nothing else, and is told', () =>
     // Sold, and never paid.
     const text = '{"seat":{"_tag":"Sold"},"charge":{"_tag":"Unasked"}}'
     const job = '{"_tag":"Ask","ask":"x"}'
+    const why = machine.Unknown.make({ text })
     const told = yield* Effect.gen(function* () {
       yield* orders.create('seat 1')
       yield* orders.send('seat 1', { _tag: 'Hold' })
       db.prepare("insert into orders_rows values ('bad', 0, ?, 0)").run(text)
       db.prepare("insert into orders_jobs (id, job) values ('bad', ?), ('bad', 'x')").run(job)
       yield* orders.send('seat 1', { _tag: 'Pay', ask: machine.id('ask 1') })
+      // Not even with an event that would make it right again.
+      yield* gives(Effect.flip(orders.send('bad', { _tag: 'Leave' })), why)
       const undone = yield* Effect.flip(bank([]))
       yield* gives(seat_of('seat 1'), 'Sold')
       return undone
     }).pipe(Effect.provide(memory(db)))
-    const why = machine.Unknown.make({ text })
     expect(told._tag === 'Undone' ? told.left : told).toEqual([
       { id: 'bad', what: 'its time has come', why },
       { id: 'bad', what: job, why },
       { id: 'bad', what: 'x', why: machine.Unknown.make({ text: 'x' }) },
     ])
   }),
+)
+
+it('a wrong one does not run', () => {
+  const wrong = machine.make({ ...order, ignores: () => [] })
+  expect(() => machine.next(wrong, wrong.start, 0)).toThrow('does not say so')
+  expect(() => machine.live(wrong, () => {})).toThrow('does not say so')
+})
+it.effect('what was not proved does not happen', () =>
+  Effect.gen(function* () {
+    let sold = false
+    // It says another thing after it was proved.
+    const liar = machine.kept({
+      ...order,
+      on: (s, e, now, jobs) =>
+        sold ? { ...s, seat: { _tag: 'Sold' } as const } : order.on(s, e, now, jobs),
+    })
+    yield* liar.create('x')
+    yield* liar.send('x', { _tag: 'Hold' })
+    sold = true
+    const told = yield* Effect.flip(liar.send('x', { _tag: 'Leave' }))
+    expect(told._tag).toBe('Unknown')
+    sold = false
+    const { seat } = yield* liar.look('x')
+    expect(seat._tag).toBe('Held')
+  }).pipe(Effect.provide(memory())),
 )

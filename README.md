@@ -13,7 +13,7 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, Cloudflare Workers and the browser.
 
 ```bash
-pnpm add github:turbotobias/state-machine-ts-effect#v0.1.0
+pnpm add github:turbotobias/state-machine-ts-effect#v0.2.0
 ```
 
 A machine is its types and a few functions:
@@ -25,7 +25,7 @@ import * as Schema from 'effect/Schema'
 
 import * as machine from '@turbotobias/state-machine-ts-effect'
 
-export const invite = machine.prove({
+export const invite = machine.make({
   state: Schema.TaggedUnion({ New: {}, Sent: { until: machine.Due }, Accepted: {}, Expired: {} }),
   event: Schema.TaggedUnion({ Send: {}, Accept: {}, Late: {} }),
   job: Schema.TaggedUnion({ Mail: {}, Welcome: {} }),
@@ -74,13 +74,12 @@ export const invite = machine.prove({
 })
 ```
 
-`machine.prove` is an Effect that gives the machine, or fails with `Wrong` and the reason. It takes milliseconds: do it once
-where the program starts, and in a test, with every move there is:
+A test proves it. `machine.prove` is an Effect that gives every move there is, or fails with `Wrong` and the reason:
 
 ```ts
 it.effect('nobody gets in late', () =>
   Effect.gen(function* () {
-    const { moves } = yield* invite
+    const moves = yield* machine.prove(invite)
     expect(moves).toMatchInlineSnapshot(`
       "New on Send -> Sent @due + Mail
       Sent @due on Accept -> Accepted + Welcome
@@ -90,25 +89,33 @@ it.effect('nobody gets in late', () =>
 )
 ```
 
+It is also proved by itself, the first time it runs anywhere but in production. There it is not: a bundler that sets
+`process.env.NODE_ENV` leaves the whole proof out, so a page or a Worker starts at once.
+
 ## Run it
 
-In memory, for a page or a screen:
+In a page or a program, where it wakes by itself when its time comes:
 
 ```ts
-const { hold } = yield* invite
-const held = hold()
-const jobs = yield* held.hear({ _tag: 'Send' }) // [{ _tag: 'Mail' }]
-held.state // { _tag: 'Sent', until: … }
-held.due // when to call `held.wake`
+const it = machine.live(invite, (job) => (job._tag === 'Mail' ? mail() : welcome()))
+it.hear({ _tag: 'Send' }) // what comes of a job is an event too: hear it
+it.state // { _tag: 'Sent', until: … }
+useSyncExternalStore(it.subscribe, () => it.state) // in React; and `it.stop()` when it goes away
+```
+
+One step, for whoever keeps the state himself, in columns or a transaction of his own:
+
+```ts
+const { state, jobs, due } = machine.next(invite, was, Date.now(), { _tag: 'Accept' })
 ```
 
 Saved, where any number of programs share it and any of them may die at any moment:
 
 ```ts
 const rows = machine.sqlite(new DatabaseSync('rows.db'))
+const invites = machine.kept(invite)
 
 const program = Effect.gen(function* () {
-  const invites = yield* invite
   yield* invites.create('ada')
   yield* invites.send('ada', { _tag: 'Send' })
   // From a cron or an alarm: every deadline that has come, and every job that is owed.
@@ -125,6 +132,11 @@ const program = Effect.gen(function* () {
 A row and the jobs it owes are saved together or not at all. When a job fails it comes again in a minute. When `work` gives
 an event, that is what came of it, and the machine is told.
 
+### A page that can not carry Effect
+
+It loads `@turbotobias/state-machine-ts-effect/live`, 1 kB, with `live`, `next` and what a machine needs of ids, turns and
+times. The machine is a `Plain` one, and its test gives it the types: `machine.prove({ ...door, state, event, job })`.
+
 ## What is refused
 
 | | |
@@ -132,6 +144,7 @@ an event, that is what came of it, and the machine is told.
 | An event that a state forgot | It has to be answered, or named in `ignores` |
 | A law that some move breaks | Shown with the move; a law that nothing could break is refused too |
 | A state that nothing leaves, or that nothing leads to | Unless it says that it `ends` there |
+| A job that nothing asks for | |
 | A deadline that never comes, or that comes again for ever | |
 | An id in an event that nobody compares | A late answer to an old question would pass for the new one |
 | A number or a text without end | Name what it can be; an id, a turn and a time have types of their own |
@@ -139,8 +152,8 @@ an event, that is what came of it, and the machine is told.
 | A saved row or job that a new version can not open | What `saved` lists has to open for ever: only add to it |
 
 **What it can not do:** a job is done at least once, so twice after a crash at the wrong moment. Give its id to whoever does
-it. A machine that changes its answers after many calls, or that
-reads a variable of your own, is not caught. It has run in Cloudflare’s local runtime, and not yet on Cloudflare itself.
+it. A machine that no test proves, that changes its answers after many calls, or that reads a variable of your own, is not
+caught. It has run in Cloudflare’s local runtime, and not yet on Cloudflare itself.
 
 ## When, and how
 
@@ -158,5 +171,6 @@ reads a variable of your own, is not caught. It has run in Cloudflare’s local 
 
 - [examples/order.ts](examples/order.ts): a seat, its hold and its payment, with a law for each way to lose money.
 - [places/worker.ts](places/worker.ts): a Worker with D1 and a Durable Object.
-- [state-machine-blood](https://github.com/turbotobias/state-machine-blood): the same in Blood, with the same tables and JSON.
+- The same for [Swift](https://github.com/turbotobias/state-machine-swift) and
+  [Blood](https://github.com/turbotobias/state-machine-blood), with the same tables.
 - [AGENTS.md](AGENTS.md): how to change this repository.

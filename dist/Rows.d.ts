@@ -14,6 +14,7 @@ export declare class Down extends Down_base {
 /** Only these letters are ever a part of a statement. Everything else is bound. */
 export declare const Table: Schema.brand<Schema.String, "Table">;
 export type Table = typeof Table.Type;
+export declare const table_of: (name: string) => Table;
 type Value = string | number | null;
 type Ask = readonly [sql: string, ...values: ReadonlyArray<Value>];
 type Said = ReadonlyArray<ReadonlyArray<unknown>>;

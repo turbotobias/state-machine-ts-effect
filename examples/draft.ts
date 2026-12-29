@@ -7,7 +7,7 @@ export const Draft = Schema.TaggedUnion({ Empty: {}, Saved: { last: machine.Turn
 export const Event = Schema.TaggedUnion({ Wrote: { turn: machine.Turn }, Clear: {} })
 export const Job = Schema.TaggedUnion({ Keep: {} })
 
-export const draft = machine.prove({
+export const draft = machine.make({
   state: Draft,
   event: Event,
   job: Job,

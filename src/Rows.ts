@@ -6,6 +6,8 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { refuse } from './Machine.ts'
+
 /** It was not reached, or its answer was lost. Tell it again: what was saved already changes nothing. */
 export class Down extends Schema.TaggedError<Down, { readonly brand: unique symbol }>()('Down', {
   cause: Schema.Defect(),
@@ -14,6 +16,8 @@ export class Down extends Schema.TaggedError<Down, { readonly brand: unique symb
 /** Only these letters are ever a part of a statement. Everything else is bound. */
 export const Table = Schema.String.check(Schema.isPattern(/^[a-z_]+$/)).pipe(Schema.brand('Table'))
 export type Table = typeof Table.Type
+export const table_of = (name: string): Table =>
+  Schema.is(Table)(name) ? name : refuse(`a table is named with a to z and _, and not ${name}`)
 type Value = string | number | null
 type Ask = readonly [sql: string, ...values: ReadonlyArray<Value>]
 type Said = ReadonlyArray<ReadonlyArray<unknown>>

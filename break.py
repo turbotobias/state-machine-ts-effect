@@ -16,6 +16,7 @@ KEEP = "        jobs.push({ _tag: 'Keep' })\n"
 # file, what is wrong with it, what is changed, and a part of why it is refused.
 IN_A_MACHINE = [
 (O,'a kind of state not in saved',[("      { seat: { _tag: 'Sold' }, charge: { _tag: 'Taken', receipt: 'a' } },\n",'')],'it can be saved as'),
+(O,'a job that nothing asks for',[("'NoSeat'])","'NoSeat', 'Never'])")],'nothing asks for Never'),
 (O,'a kind of job not in saved',[("      { _tag: 'GiveBack', receipt: 'a' },\n",'')],'it can owe'),
 (O,'a field renamed','again>twice','does not open any more'),
 (O,'a job renamed that may be owed','GiveBack>PayBack','"receipt":"a"} was saved, and does not open any more'),
@@ -34,8 +35,8 @@ IN_A_MACHINE = [
 (D,'a state that opens as another',[("Saved: { last: machine.Turn } })","Saved: { last: machine.Turn, mark: Bad } })"),("export const Draft","const Bad = Schema.Boolean.pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.transform(() => true), encode: SchemaGetter.passthrough() }))\nexport const Draft"),("import * as machine","import * as SchemaGetter from 'effect/SchemaGetter'\nimport * as machine"),("last: e.turn }","last: e.turn, mark: e.turn !== e.turn }")],'opens as something else'),
 (O,'it comes again at once',[(LATE,"return charge._tag === 'Asked' ? s : { ...s, seat: { _tag: 'Free' } }")],'comes again at once'),
 (O,'a time that never comes',[("(seat._tag === 'Held' ? [[seat.until, { _tag: 'Late' }]] : [])","[]")],'holds a time that never comes'),
-(O,'a job forgotten',[("        "+PAY+"\n",'')],'+ Held @due Unasked on Pay #1 -> Held @due Asked #1'),
-(O,'another job than the one it owes',[("return say('NoSeat')","return say('AlreadyPaid')")],'+ Free Unasked on Pay #1 -> Free Unasked + Say AlreadyPaid'),
+(O,'a job forgotten',[("        "+PAY+"\n","        if (charge._tag === 'Asked') "+PAY+"\n")],'+ Held @due Unasked on Pay #1 -> Held @due Asked #1'),
+(O,'another job than the one it owes',[("return say('NoSeat')","return say('AlreadyPaid')")],'nothing asks for NoSeat'),
 (D,'a job forgotten the second time',[(KEEP,"        if (s._tag === 'Empty') jobs.push({ _tag: 'Keep' })\n")],'+ Saved ~1 on Wrote ~2 -> Saved ~2'),
 (D,'an older one wins',[(WROTE+'\n',''),(": ['Wrote']",": []")],'it breaks TheNewestStays'),
 (D,'an event forgotten in one state',[("return { _tag: 'Empty' }\n","return s\n")],'does not say so'),
@@ -59,9 +60,9 @@ import * as Effect from 'effect/Effect'
 import { it } from '@effect/vitest'
 import * as machine from '../src/index.ts'
 '''
-FIVE = MACHINE + r'''/** Five ids at once: wrong only when all five differ, which four ids can not show. */
+FIVE = MACHINE + r'''/** Five ids at once: wrong only when all five differ. */
 const four = { a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id }
-const m = machine.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: machine.Id }, Clear: {} }), job: Schema.TaggedUnion({}),
+const m = machine.make({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: machine.Id }, Clear: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'None' },
   on: (s, e) => {
     if (s._tag === 'None') return e._tag === 'Set' ? { ...e, _tag: 'All' } : s
@@ -72,10 +73,10 @@ const m = machine.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), ev
   ignores: (s) => (s._tag === 'None' ? ['Fifth', 'Clear'] : ['Set', 'Fifth']),
   breaks: { OnlyItsOwnClears: ({ from, e, to }) => from._tag === 'All' && e._tag === 'Fifth' && e.e !== from.a && to._tag === 'None' },
 })
-it.effect('it', () => m)
+it.effect('it', () => machine.prove(m))
 '''
 TIC = MACHINE + r'''/** Two times that wake each other, so that it never gets to what it was told. */
-const m = machine.prove({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: machine.Due }, Toc: { until: machine.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
+const m = machine.make({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: machine.Due }, Toc: { until: machine.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'Off' },
   on: (s, e, now) => {
     if (s._tag === 'Off') return e._tag === 'Start' ? { _tag: 'Tic', until: now.plus('5 millis') } : s
@@ -87,33 +88,42 @@ const m = machine.prove({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: mac
   ignores: (s) => (s._tag === 'Off' ? ['Tic', 'Toc', 'Stop'] : s._tag === 'Tic' ? ['Toc', 'Start'] : ['Tic', 'Start']),
   breaks: { StopStops: ({ e, to }) => e._tag === 'Stop' && to._tag !== 'Off' },
 })
-it.effect('it', () => m)
+it.effect('it', () => machine.prove(m))
 '''
-WHOLE = [('more ids at once than it is tried with', FIVE, 'more ids at once'), ('two times that wake each other', TIC, 'comes again at once')]
+WHOLE = [('five ids at once', FIVE, 'it breaks OnlyItsOwnClears'), ('two times that wake each other', TIC, 'comes again at once')]
 # These the compiler refuses.
-HAND = "import * as Effect from 'effect/Effect'\nimport { order } from './order.ts'\nconst orders = Effect.runSync(order)\nexport const seat = orders.hold()\n"
+HAND = "import * as machine from '../src/index.ts'\nimport { draft } from './draft.ts'\nimport { order } from './order.ts'\nconst seat = machine.live(order, () => {})\nseat.hear({ _tag: 'Hold' })\nexport const held = machine.next(draft, draft.start, 0)\n"
 BY_HAND = [
-('proved by hand', "const { hold, text, open, create, send, look, tick } = orders\nexport const p: typeof orders = { moves: '', hold, text, open, create, send, look, tick }", "Property '[PROVED]' is missing"),
 ('a state put in', "seat.state = { seat: { _tag: 'Sold' }, charge: { _tag: 'Unasked' } }", 'read-only'),
-('a machine that is not proved', "export const p = order.create('seat 1')", 'does not exist'),
+('a machine that is not saved', "export const p = machine.kept(draft)", 'not assignable'),
 ('an event that is none', "export const p = seat.hear({ _tag: 'Steal' })", 'not assignable'),
+('an event that is none, in one step', "export const p = machine.next(order, order.start, 0, { _tag: 'Steal' })", 'not assignable'),
 ('an id from a text', "export const p = seat.hear({ _tag: 'Pay', ask: 'ask 1' })", 'not assignable'),
 ('a state changed', "seat.state.seat = { _tag: 'Free' }", 'read-only'),
+('a time that is none', "export const p = machine.make({ ...draft, due: () => [[5, { _tag: 'Clear' }]] })", 'not assignable'),
 ]
-P, Q = 'src/Proved.ts', 'src/Rows.ts'
-A, B, C = 'src/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts'
-SAVE = "if (yield* save(id, was, text, due(at), Array.map(jobs, job.write))) return at"
+P, Q, L = 'src/Kept.ts', 'src/Rows.ts', 'src/Live.ts'
+A, B, C, V = 'src/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts', 'examples/live.test.ts'
+SAVE = "if (yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))) return to.state\n"
 WORK = "          const what = yield* opened(job.read(text), text)\n"
 IN_SAVING = [
 ('the revision is not looked at',Q,"where id = ?1 and revision = ?4 returning id","where id = ?1 and ?4 >= 0 returning id",A,'two tell it something'),
-('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, was, text, due(at), Array.map(jobs, job.write))\n      return at",A,'two tell it something'),
+('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))\n      return to.state\n",A,'two tell it something'),
 ('somebody else was first, and it gives up',P,"one < TRIES","one < 1",A,'two tell it something'),
-('the jobs are not kept with the row',P,"Array.map(jobs, job.write)","Array.map(jobs.slice(1), job.write)",A,'one tells it something'),
-('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",C,'SQLite says'),
+('the jobs are not kept with the row',P,"Array.map(to.jobs, job.write)","Array.map(to.jobs.slice(1), job.write)",A,'one tells it something'),
+('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",A,'two tell it the same'),
+('what was not proved happens',P,"if (!known(to.state)) ","if (!known(to.state) && now < 0) ",B,'what was not proved'),
+('what has come is told after what happens',L,"told.reduce(tell, come_to(m, from, now, tell))","come_to(m, told.reduce(tell, from), now, tell)",B,'and where it is held'),
+('a page does not wake',L,"      alarm = undefined\n      move()\n","      alarm = undefined\n",V,'wakes by itself'),
+('a page sleeps only once',L,"      alarm = undefined\n      move()\n","      move()\n",V,'a clock that was set back'),
+('a page that has gone wakes',L,"asleep = true\n","asleep = false\n",V,'it is stopped'),
+('a job inside a job comes first',L,"    if (working) return\n","",V,'jobs are done'),
+('it is not proved where it runs',"src/Prove.ts","  return { ...m, [SURE]: prove_once }\n","  return prove_once.length === 0 ? m : m\n",B,'a wrong one does not run'),
+('the proof goes to every page',"src/Prove.ts","if (process.env.NODE_ENV === 'production') return m\n","",'examples/page.test.ts','the proof is left out'),
 ('done before it is done',P,WORK,"          yield* done(n)\n"+WORK,A,'one tells it something'),
 ('done before its answer is saved',P,"          if (e !== undefined) yield* send(id, e)","          yield* done(n)\n          if (e !== undefined) yield* send(id, e)",A,'one tells it something'),
 ('a job is never marked done',P,"          yield* done(n)\n",'',A,'one tells it something'),
-('the deadline is not saved',P,"was, text, due(at),","was, text, Option.none(),",A,'one tells it to wait'),
+('the deadline is not saved',P,"was, text, due_of(to.due),","was, text, Option.none(),",A,'one tells it to wait'),
 ('a deadline put off for too long',P,"late(come, come + MINUTE)","late(come, come + 60 * MINUTE)",A,'one tells it to wait'),
 ('a bad row stops the others',P,"Schema.is(Down)(why)\n","why !== undefined\n",B,'one that cannot be opened'),
 ('a state that was never proved is opened',P,"Option.filter(state.read(text), known)","state.read(text)",B,'one that cannot be opened'),

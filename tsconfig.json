@@ -184,6 +184,18 @@
         },
         "overrides": [
           {
+            "include": ["src/Live.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "globalDate": "off",
+                "globalTimers": "off",
+                "preferEffectArray": "off",
+                "preferEffectRecord": "off",
+                "preferEffectString": "off"
+              }
+            }
+          },
+          {
             "include": ["**/*.test.ts", "shop/*.ts"],
             "options": {
               "diagnosticSeverity": {
