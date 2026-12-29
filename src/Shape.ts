@@ -79,11 +79,9 @@ const looks = (one: unknown) => {
     : [typeof is, `${typeof is} (${globalThis.String(is)})`]
 }
 const union = (what: string, of: ReadonlyArray<Shape>): Shape => {
+  // A word is `string (it)`, so any text looks like it too.
   const twice = Array.some(of, (a, i) =>
-    Array.some(
-      of,
-      (b, j) => i !== j && (a.look === b.look || String.startsWith(`${b.look} `)(a.look)),
-    ),
+    Array.some(of, (b, j) => i !== j && String.startsWith(`${b.look} `)(`${a.look} `)),
   )
   if (twice) refuse(`${what} holds one of two that look the same: give each a _tag of its own`)
   return {

@@ -244,7 +244,10 @@ const plain = (m, n) => ({
   ...Object.fromEntries(m.E.find((e) => e.n === n).f.map((f) => [f.n, 'A'])),
 })
 const ts = (m) =>
-  no.machine({ state: union(m.S), event: union(m.E), job: union(m.J) })({
+  no.prove({
+    state: union(m.S),
+    event: union(m.E),
+    job: union(m.J),
     start,
     on: on(m),
     ignores: (s) => m.ignores[key(s)] ?? [],
@@ -401,7 +404,7 @@ for (let i = 0; names.length < Number(count); i++) {
     })
   }
   const verdict = Effect.runSync(
-    Effect.match(no.prove(ts(m)), {
+    Effect.match(ts(m), {
       onSuccess: (p) => `PROVED ${p.moves}`,
       onFailure: (w) => `REFUSED ${w.message}`,
     }),

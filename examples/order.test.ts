@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import * as no from '../no/index.ts'
 import { order } from './order.ts'
 
-const orders = Effect.runSync(no.prove(order))
+const orders = Effect.runSync(order)
 
 it('nobody pays for nothing, and nobody sits for free', () => {
   expect(orders.moves).toMatchInlineSnapshot(`

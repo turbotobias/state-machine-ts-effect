@@ -6,7 +6,7 @@ import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as String from 'effect/String'
 
-import { come_to, Due, looks_at, number_of, refuse, Sealed, typed, Wrong } from './Machine.ts'
+import { come_to, Due, looks_at, number_of, refuse, Sealed, typed, wrong_of } from './Machine.ts'
 import type { Machine, Move, Tagged } from './Machine.ts'
 import { Table } from './Rows.ts'
 import { is_id, is_turn, lines, renamed, said, same_ids, TRIED, type_of } from './Shape.ts'
@@ -33,7 +33,7 @@ export const explore = <N>(
     try {
       for (const [step, to] of next(node)) see(to, [...way, step])
     } catch (cause) {
-      const why = Schema.is(Wrong)(cause) ? cause.message : `it throws ${globalThis.String(cause)}`
+      const why = wrong_of(cause).message
       return refuse(way.length === 0 ? why : `${why}, after ${Array.join(way, '; ')}`)
     }
   }
@@ -44,20 +44,19 @@ export const explore = <N>(
 const OUTSIDE =
   'Date Temporal performance crypto fetch process document location navigator localStorage sessionStorage'
 /** What Blood's compiler refuses, taken away for as long as `run` takes: nothing else runs meanwhile. */
-const alone = <A>(run: () => A): A => {
-  const all = [
-    { of: Math, name: 'random' },
-    ...Array.map(String.split(OUTSIDE, ' '), (name) => ({ of: globalThis, name })),
-  ]
-  const kept = Array.map(all, ({ of, name }) => Object.getOwnPropertyDescriptor(of, name))
-  for (const { of, name } of all)
+export const alone = <A>(run: () => A): A => {
+  const take = (of: object, name: string) => {
+    const was = Object.getOwnPropertyDescriptor(of, name)
     Reflect.defineProperty(of, name, { configurable: true, get: () => looks_at(name) })
+    return () =>
+      was === undefined ? Reflect.deleteProperty(of, name) : Reflect.defineProperty(of, name, was)
+  }
+  const names = String.split(OUTSIDE, ' ')
+  const back = [take(Math, 'random'), ...Array.map(names, (name) => take(globalThis, name))]
   try {
     return run()
   } finally {
-    for (const [{ of, name }, was] of Array.zip(all, kept))
-      if (was === undefined) Reflect.deleteProperty(of, name)
-      else Reflect.defineProperty(of, name, was)
+    for (const put of back) put()
   }
 }
 
@@ -67,7 +66,8 @@ interface Tried<S, E, J> extends Move<S, E, J> {
   readonly on: ReadonlyArray<string>
   readonly then: string
 }
-const search = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
+/** Tries every event in every state it can come to. Throws `Wrong`. What it leaves is all that a program needs. */
+export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
   const state = type_of('a state', m.state, 100_000)
   const event = type_of('an event', m.event, 5_000)
   const job = type_of('a job', m.job)
@@ -95,34 +95,30 @@ const search = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       jobs: Array.map(jobs, (one) => job.copy(one, Sealed.open)),
     }
   }
+  /** What it becomes, and what it owes for that. */
+  const says = ({ to, jobs }: { readonly to: S; readonly jobs: ReadonlyArray<J> }) => [
+    ...state.words(to),
+    ...Array.flatMap(jobs, (one) => ['+', ...job.words(one)]),
+  ]
   /** Asked with what can not be looked into, again a minute later, and when all times are one: it has to say the same. */
   const move = (from: S, e: E): Tried<S, E, J> => {
     const one = ask(from, e, 0, sealed)
     const again = ask(from, e, 60_000, Sealed.open)
-    const on = event.words(e)
-    const says = ({ to, jobs }: typeof one) =>
-      lines(
-        Array.flatMap(
-          [state.words(to), ...Array.map(jobs, (j) => job.words(j))],
-          Array.prepend('+'),
-        ),
-      )
-    const then = says(one)
-    if (then !== says(again) || then !== says(ask(from, e, 0, stopped)))
+    const [on, then] = [event.words(e), lines(says(one))]
+    if (then !== lines(says(again)) || then !== lines(says(ask(from, e, 0, stopped))))
       refuse(`on ${said(on)} ${said(state.words(from))} says something else when it is asked again`)
     const nothing = again.jobs.length === 0 && state.write(again.to) === state.write(from)
     return { from, e, ...one, nothing, on, then }
   }
   const moves_on = (one: Tried<S, E, J>) =>
-    !one.nothing && lines(state.words(one.to)) !== lines(state.words(one.from))
+    lines(state.words(one.to)) !== lines(state.words(one.from))
   /** Whether an id in the event makes no difference to what it does. */
-  const for_any = ({ on, then }: Tried<S, E, J>, all: ReadonlyArray<Tried<S, E, J>>) =>
-    Array.some(on, (word, i) => {
+  const for_any = (one: Tried<S, E, J>, all: ReadonlyArray<Tried<S, E, J>>) =>
+    Array.some(one.on, (word, i) => {
       if (!is_id(word) && !is_turn(word)) return false
-      const differs = (one: Tried<S, E, J>) =>
-        one.on.length === on.length && Array.every(one.on, (w, k) => (w === on[k]) !== (k === i))
-      const others = Array.filter(all, differs)
-      return others.length > 0 && Array.every(others, (one) => one.then === then)
+      const rest = ({ on }: Tried<S, E, J>) => lines(Array.remove(on, i))
+      const others = Array.filter(all, (it) => it.on[i] !== word && rest(it) === rest(one))
+      return others.length > 0 && Array.every(others, ({ then }) => then === one.then)
     })
   /** Refuses what opens as something else than what it was when it was saved. */
   const comes_back = <A>(type: Type<A>, one: A, name: string) => {
@@ -220,18 +216,17 @@ const search = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
   for (const s of states) state.words(s, (one) => met.add(one))
   for (const one of state.cases) if (!met.has(one)) refuse(`nothing leads to ${one.name}`)
   // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
-  const any = state.all()
+  const mistakes = [
+    ...Array.map(state.all(), (to) => ({ to })),
+    ...Array.map(all, ({ jobs }) => ({ jobs })),
+  ]
   for (const [law, breaks] of laws)
-    if (
-      !Array.some(any, (to) => Array.some(all, (one) => breaks({ ...one, to }))) &&
-      !Array.some(all, (one) => Array.some(all, ({ jobs }) => breaks({ ...one, jobs })))
-    )
+    if (!Array.some(mistakes, (is) => Array.some(all, (one) => breaks({ ...one, ...is }))))
       refuse(`nothing could break ${law}: it says nothing`)
-  const line = ({ from, on, to, jobs }: Tried<S, E, J>) => {
-    const owes = Array.flatMap(jobs, (each) => ['+', ...job.words(each)])
-    return said(renamed([...state.words(from), 'on', ...on, '->', ...state.words(to), ...owes]))
-  }
+  const line = (one: Tried<S, E, J>) =>
+    said(renamed([...state.words(one.from), 'on', ...one.on, '->', ...says(one)]))
   return {
+    ask,
     state,
     job,
     table,
@@ -239,7 +234,3 @@ const search = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
     moves: lines(Array.dedupe(Array.map(real, line))),
   }
 }
-
-/** Tries every event in every state it can come to. Throws `Wrong`. What it leaves is all that a program needs. */
-export const proof_of = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) =>
-  alone(() => search(m))

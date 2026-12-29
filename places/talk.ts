@@ -8,9 +8,10 @@ import * as Schema from 'effect/Schema'
 import * as String from 'effect/String'
 
 import { kept, Rows, Table } from '../no/Rows.ts'
-import type { Next } from '../no/Rows.ts'
 
-interface Row extends Omit<Next, 'jobs'> {
+interface Row {
+  readonly row: string
+  readonly due: Option.Option<number>
   readonly id: string
   readonly revision: number
 }
@@ -24,15 +25,20 @@ const model = () => {
     Array.head(Array.sort(all, order))
   return {
     read: (id: string) =>
-      Effect.sync(() => Option.map(find(id), ({ revision, text: row }) => ({ revision, row }))),
-    save: (id: string, was: Option.Option<number>, next: Next) =>
+      Effect.sync(() => Option.map(find(id), ({ revision, row }) => ({ revision, row }))),
+    save: (
+      id: string,
+      was: Option.Option<number>,
+      row: string,
+      due: Option.Option<number>,
+      owed: ReadonlyArray<string>,
+    ) =>
       Effect.sync(() => {
         const there = Option.map(find(id), ({ revision }) => revision)
         if (Option.getOrUndefined(there) !== Option.getOrUndefined(was)) return false
         const revision = Option.match(was, { onNone: () => 0, onSome: (n) => n + 1 })
-        const { text, due } = next
-        rows = [...Array.filter(rows, (row) => row.id !== id), { id, revision, text, due }]
-        jobs = [...jobs, ...Array.map(next.jobs, (job) => ({ n: ++last, id, job, at: 0 }))]
+        rows = [...Array.filter(rows, (row) => row.id !== id), { id, revision, row, due }]
+        jobs = [...jobs, ...Array.map(owed, (job) => ({ n: ++last, id, job, at: 0 }))]
         return true
       }),
     late: (now: number, again: number) =>
@@ -76,7 +82,7 @@ const play = <X, R>(seed: number, one: Asked<X, R>, other: Asked<X, R>) => {
     const was = pick(4) === 0 ? Option.none() : Option.some(pick(6))
     const due = pick(2) === 0 ? Option.some(id === 'X' ? 9 : 3) : Option.none()
     const jobs = pick(2) === 0 ? ['one', `two ${id}`, 'three'] : []
-    return [one.save(id, was, { text: `it's ${i} "${id}" ü`, due, jobs })]
+    return [one.save(id, was, `it's ${i} "${id}" ü`, due, jobs)]
   }
   return Effect.forEach(Array.range(1, 40), (i) => Effect.all(ask(i), { concurrency: 1 }), {
     concurrency: 1,
@@ -87,7 +93,9 @@ interface Asked<X, R> {
   readonly save: (
     id: string,
     was: Option.Option<number>,
-    next: Next,
+    row: string,
+    due: Option.Option<number>,
+    owed: ReadonlyArray<string>,
   ) => Effect.Effect<unknown, X, R>
   readonly late: (now: number, again: number) => Effect.Effect<unknown, X, R>
   readonly take: (now: number, again: number) => Effect.Effect<unknown, X, R>
@@ -103,7 +111,7 @@ export const said = Effect.fnUntraced(function* (seed: number) {
   // Half of it can not be done, so nothing of it is.
   const { run } = yield* Rows
   const row = `insert into ${name}_rows (id, revision, row) values ('Z', 0, 'half')`
-  const half = Array.map([row, 'select nonsense'], (sql) => ({ sql, values: [] }))
+  const half = Array.map([row, 'select nonsense'], (sql) => [sql] as const)
   yield* Effect.ignore(run(name, half))
   const left = yield* one.read('Z')
   return Option.isNone(left) ? all : 'half of it was kept'

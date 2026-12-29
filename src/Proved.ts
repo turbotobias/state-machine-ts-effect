@@ -4,37 +4,28 @@ import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
-import { at as due_at, come_to, first_due, number_of, Wrong } from './Machine.ts'
+import { come_to, first_due, number_of, Sealed, Wrong, wrong_of } from './Machine.ts'
 import type { Machine, Tagged } from './Machine.ts'
-import { proof_of } from './Prove.ts'
+import { alone, proof_of } from './Prove.ts'
 import { Down, kept } from './Rows.ts'
-import type { Rows } from './Rows.ts'
 
 /** There is no row by that id. */
 export class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()(
   'Missing',
-  {
-    id: Schema.String,
-  },
+  { id: Schema.String },
 ) {}
 /** That is nothing that this machine can be, or can owe. */
 export class Unknown extends Schema.TaggedError<Unknown, { readonly brand: unique symbol }>()(
   'Unknown',
-  {
-    text: Schema.String,
-  },
+  { text: Schema.String },
 ) {}
+const Left = Schema.Struct({ id: Schema.String, what: Schema.String, why: Schema.Defect() })
 /** What is still to do, and why. Each comes again in a minute. */
 export class Undone extends Schema.TaggedError<Undone, { readonly brand: unique symbol }>()(
   'Undone',
-  {
-    left: Schema.Array(
-      Schema.Struct({ id: Schema.String, what: Schema.String, why: Schema.Defect() }),
-    ),
-  },
+  { left: Schema.Array(Left) },
 ) {}
 
 const MINUTE = Duration.toMillis(Duration.minutes(1))
@@ -47,25 +38,23 @@ export type Proved<S, E extends Tagged, J> = ReturnType<typeof proved<S, E, J, s
 export type Held<S, E extends Tagged, J> = ReturnType<Proved<S, E, J>['hold']>
 
 /** Tries every event in every state it can come to. Do it once, where the program starts, and in a test. */
-export const prove = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) =>
-  Effect.try({
-    try: () => proved(m),
-    catch: (cause) =>
-      Schema.is(Wrong)(cause) ? cause : Wrong.make({ message: `it throws ${String(cause)}` }),
-  })
+export const prove = <const S, const E extends Tagged, J, L extends string>(
+  m: Machine<S, E, J, L>,
+) => Effect.try({ try: () => alone(() => proved(m)), catch: wrong_of })
 
 const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>) => {
-  const { state, job, table, kinds, moves } = proof_of(m)
+  const { ask, state, job, table, kinds, moves } = proof_of(m)
   const due = (at: S) => Option.map(first_due(m, at), ([time]) => number_of(time))
+  const known = (at: S) => kinds.has(state.kind(at))
 
   /** The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept. */
   const run = (from: S, e: Option.Option<E>, now: number) => {
     const jobs: Array<J> = []
-    const plus = (time: Duration.Input) => due_at(now + Duration.toMillis(time))
     const tell = (s: S, one: E) => {
-      const to = m.on(s, one, { plus }, jobs)
-      if (kinds.has(state.kind(to))) return to
-      throw Unknown.make({ text: state.write(to) })
+      const { to, jobs: more } = ask(s, one, now, Sealed.open)
+      if (!known(to)) throw Unknown.make({ text: state.write(to) })
+      jobs.push(...more)
+      return to
     }
     const now_at = come_to(m, from, now, tell)
     const at = Option.isSome(e) ? tell(now_at, e.value) : now_at
@@ -93,22 +82,17 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       wake: hear(Option.none()),
     }
   }
-  const open = (text: string) =>
-    state.read(text).pipe(
-      Option.filter((at) => kinds.has(state.kind(at))),
+  const opened = <A>(one: Option.Option<A>, text: string) =>
+    one.pipe(
       Effect.fromOption,
       Effect.mapError(() => Unknown.make({ text })),
     )
+  const open = (text: string) => opened(Option.filter(state.read(text), known), text)
 
   const saved =
     table === undefined
       ? Effect.die(Wrong.make({ message: 'it has no `saved`, so it was not proved for that' }))
       : kept(table)
-  const next = (at: S, jobs: ReadonlyArray<J>) => ({
-    text: state.write(at),
-    due: due(at),
-    jobs: Array.map(jobs, job.write),
-  })
   /** Reads, moves and saves, again from the start when somebody else was first. */
   const turn = Effect.fn('nononono.turn')(function* (id: string, e: Option.Option<E>) {
     yield* Effect.annotateCurrentSpan({ table })
@@ -119,9 +103,10 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       const from = yield* open(row.value.row)
       const now = yield* Clock.currentTimeMillis
       const { at, jobs } = run(from, e, now)
-      const to = next(at, jobs)
-      if (to.text === row.value.row && jobs.length === 0) return at
-      if (yield* save(id, Option.some(row.value.revision), to)) return at
+      const text = state.write(at)
+      if (text === row.value.row && jobs.length === 0) return at
+      const was = Option.some(row.value.revision)
+      if (yield* save(id, was, text, due(at), Array.map(jobs, job.write))) return at
     }
     return yield* Down.make({ cause: `${TRIES} others were first` })
   })
@@ -143,7 +128,9 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
     open: (text: string) => Effect.map(open(text), hold),
     /** A new one, saved. Says whether there was none by that id. */
     create: (id: string) =>
-      Effect.flatMap(saved, ({ save }) => save(id, Option.none(), next(m.start, []))),
+      Effect.flatMap(saved, ({ save }) =>
+        save(id, Option.none(), state.write(m.start), due(m.start), []),
+      ),
     send,
     look,
     /**
@@ -158,35 +145,30 @@ const proved = <S, E extends Tagged, J, L extends string>(m: Machine<S, E, J, L>
       const { late, take, done } = yield* saved
       const left: Array<Undone['left'][number]> = []
       /** What fails is told at the end, and comes again. Only when nothing can be reached does it all stop. */
-      const goes = Effect.fnUntraced(function* <F>(
-        id: string,
-        what: string,
-        does: Effect.Effect<unknown, F, R | Rows>,
-      ) {
-        const did = yield* Effect.result(does)
-        if (Result.isSuccess(did)) return true
-        if (Schema.is(Down)(did.failure)) return yield* did.failure
-        left.push({ id, what, why: did.failure })
-        return false
-      })
+      const told = (id: string, what: string) =>
+        Effect.catch((why: unknown) =>
+          Schema.is(Down)(why)
+            ? Effect.fail(why)
+            : Effect.sync(() => void left.push({ id, what, why })),
+        )
       const come = yield* Clock.currentTimeMillis
       for (;;) {
         const row = yield* late(come, come + MINUTE)
         if (Option.isNone(row)) break
-        yield* goes(row.value.id, 'its time has come', look(row.value.id))
+        const { id } = row.value
+        yield* look(id).pipe(told(id, 'its time has come'))
       }
       for (;;) {
         const now = yield* Clock.currentTimeMillis
         const owed = yield* take(now, now + MINUTE)
         if (Option.isNone(owed)) break
         const { n, id, job: text } = owed.value
-        const doing = Effect.gen(function* () {
-          const what = job.read(text)
-          if (Option.isNone(what)) return yield* Unknown.make({ text })
-          const e = yield* work(id, what.value)
+        yield* Effect.gen(function* () {
+          const what = yield* opened(job.read(text), text)
+          const e = yield* work(id, what)
           if (e !== undefined) yield* send(id, e)
-        })
-        if (yield* goes(id, text, doing)) yield* done(n)
+          yield* done(n)
+        }).pipe(told(id, text))
       }
       if (left.length > 0) return yield* Undone.make({ left })
     }),

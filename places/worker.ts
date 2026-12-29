@@ -13,11 +13,10 @@ import * as no from '../no/index.ts'
 import { said } from './talk.ts'
 
 /** It rings a moment after it is set. */
-const bell = no.machine({
+const bell = no.prove({
   state: Schema.TaggedUnion({ Quiet: {}, Set: { until: no.Due }, Rings: {}, Rung: {} }),
   event: Schema.TaggedUnion({ Set: {}, Come: {}, Heard: {} }),
   job: Schema.TaggedUnion({ Ring: {} }),
-})({
   start: { _tag: 'Quiet' },
   on: (s, e, now, jobs) => {
     if (s._tag === 'Quiet' && e._tag === 'Set')
@@ -49,8 +48,8 @@ const bell = no.machine({
     jobs: [{ _tag: 'Ring' }],
   },
 })
-const orders = Effect.runSync(no.prove(order))
-const bells = Effect.runSync(no.prove(bell))
+const orders = Effect.runSync(order)
+const bells = Effect.runSync(bell)
 
 /** The bank says yes to everything. */
 const tick = Effect.all(

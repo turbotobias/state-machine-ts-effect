@@ -13,15 +13,18 @@ export interface Tagged {
   readonly _tag: string
 }
 /**
- * `E` is what can happen, `J` what is to be done about it, `L` the names of the laws. None of it can read a clock, a file
- * or an id: the proof takes all of that away.
+ * `state` is what it can be, `event` what can happen, `job` what is to be done about it, and `L` the names of the laws.
+ * None of it can read a clock, a file or an id: the proof takes all of that away.
  */
-export interface Machine<S, E extends Tagged, J, L extends string> extends Types<S, E, J> {
-  readonly start: S
+export interface Machine<S, E extends Tagged, J, L extends string> {
+  readonly state: Schema.Codec<S, unknown>
+  readonly event: Schema.Codec<E, unknown>
+  readonly job: Schema.Codec<J, unknown>
+  readonly start: NoInfer<S>
   /** What it is after `e`. What is to be done goes into `jobs`, in order. */
   readonly on: (s: S, e: E, now: Now, jobs: Array<J>) => S
   /** Every event that can change nothing here, whatever it holds. One too many or too few is refused. */
-  readonly ignores: (s: S) => ReadonlyArray<E['_tag']>
+  readonly ignores: (s: S) => ReadonlyArray<NoInfer<E>['_tag']>
   /** The laws, each by what breaks it. */
   readonly breaks: Readonly<Record<L, (move: Move<S, E, J>) => boolean>>
   /** The times it waits for, and the event that comes at each. */
@@ -38,11 +41,6 @@ export interface Machine<S, E extends Tagged, J, L extends string> extends Types
     readonly jobs: ReadonlyArray<Schema.Json>
   }
 }
-export interface Types<S, E, J> {
-  readonly state: Schema.Codec<S, unknown>
-  readonly event: Schema.Codec<E, unknown>
-  readonly job: Schema.Codec<J, unknown>
-}
 export interface Move<S, E, J> {
   readonly from: S
   readonly e: E
@@ -52,16 +50,6 @@ export interface Move<S, E, J> {
 export interface Now {
   readonly plus: (time: Duration.Input) => Due
 }
-/** First what it can be and what it is told, so that the rest is held to it: `machine({ state, event, job })({ start, on, … })`. */
-export const machine =
-  <S, E extends Tagged, J>(types: Types<S, E, J>) =>
-  <L extends string>(
-    rest: Omit<Machine<S, E, J, L>, keyof Types<S, E, J>>,
-  ): Machine<S, E, J, L> => ({
-    ...types,
-    ...rest,
-  })
-
 /** What is wrong with it, and the shortest way there. */
 export class Wrong extends Schema.TaggedError<Wrong, { readonly brand: unique symbol }>()('Wrong', {
   message: Schema.String,
@@ -69,6 +57,8 @@ export class Wrong extends Schema.TaggedError<Wrong, { readonly brand: unique sy
 export const refuse = (message: string): never => {
   throw Wrong.make({ message })
 }
+export const wrong_of = (cause: unknown): Wrong =>
+  Schema.is(Wrong)(cause) ? cause : Wrong.make({ message: `it throws ${String(cause)}` })
 export const looks_at = (what: string) =>
   refuse(`it looks at ${what}, and only what it is told may count`)
 

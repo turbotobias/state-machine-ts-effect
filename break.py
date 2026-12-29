@@ -62,7 +62,7 @@ import * as no from '../no/index.ts'
 '''
 FIVE = MACHINE + r'''/** Five ids at once: wrong only when all five differ, which four ids can not show. */
 const four = { a: no.Id, b: no.Id, c: no.Id, d: no.Id }
-const m = no.machine({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: no.Id }, Clear: {} }), job: Schema.TaggedUnion({}) })({
+const m = no.prove({ state: Schema.TaggedUnion({ None: {}, All: four }), event: Schema.TaggedUnion({ Set: four, Fifth: { e: no.Id }, Clear: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'None' },
   on: (s, e) => {
     if (s._tag === 'None') return e._tag === 'Set' ? { ...e, _tag: 'All' } : s
@@ -73,10 +73,10 @@ const m = no.machine({ state: Schema.TaggedUnion({ None: {}, All: four }), event
   ignores: (s) => (s._tag === 'None' ? ['Fifth', 'Clear'] : ['Set', 'Fifth']),
   breaks: { OnlyItsOwnClears: ({ from, e, to }) => from._tag === 'All' && e._tag === 'Fifth' && e.e !== from.a && to._tag === 'None' },
 })
-it.effect('it', () => no.prove(m))
+it.effect('it', () => m)
 '''
 TIC = MACHINE + r'''/** Two times that wake each other, so that it never gets to what it was told. */
-const m = no.machine({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due }, Toc: { until: no.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}) })({
+const m = no.prove({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due }, Toc: { until: no.Due } }), event: Schema.TaggedUnion({ Start: {}, Tic: {}, Toc: {}, Stop: {} }), job: Schema.TaggedUnion({}),
   start: { _tag: 'Off' },
   on: (s, e, now) => {
     if (s._tag === 'Off') return e._tag === 'Start' ? { _tag: 'Tic', until: now.plus('5 millis') } : s
@@ -88,11 +88,11 @@ const m = no.machine({ state: Schema.TaggedUnion({ Off: {}, Tic: { until: no.Due
   ignores: (s) => (s._tag === 'Off' ? ['Tic', 'Toc', 'Stop'] : s._tag === 'Tic' ? ['Toc', 'Start'] : ['Tic', 'Start']),
   breaks: { StopStops: ({ e, to }) => e._tag === 'Stop' && to._tag !== 'Off' },
 })
-it.effect('it', () => no.prove(m))
+it.effect('it', () => m)
 '''
 WHOLE = [('more ids at once than it is tried with', FIVE, 'more ids at once'), ('two times that wake each other', TIC, 'comes again at once')]
 # These the compiler refuses.
-HAND = "import * as Effect from 'effect/Effect'\nimport * as no from '../no/index.ts'\nimport { order } from './order.ts'\nconst orders = Effect.runSync(no.prove(order))\nexport const seat = orders.hold()\n"
+HAND = "import * as Effect from 'effect/Effect'\nimport { order } from './order.ts'\nconst orders = Effect.runSync(order)\nexport const seat = orders.hold()\n"
 BY_HAND = [
 ('proved by hand', "const { hold, text, open, create, send, look, tick } = orders\nexport const p: typeof orders = { moves: '', hold, text, open, create, send, look, tick }", "Property '[PROVED]' is missing"),
 ('a state put in', "seat.state = { seat: { _tag: 'Sold' }, charge: { _tag: 'Unasked' } }", 'read-only'),
@@ -103,21 +103,21 @@ BY_HAND = [
 ]
 P, Q = 'no/Proved.ts', 'no/Rows.ts'
 A, B, C = 'no/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts'
-SAVE = "if (yield* save(id, Option.some(row.value.revision), to)) return at"
-DONE = "if (yield* goes(id, text, doing)) yield* done(n)"
+SAVE = "if (yield* save(id, was, text, due(at), Array.map(jobs, job.write))) return at"
+WORK = "          const what = yield* opened(job.read(text), text)\n"
 IN_SAVING = [
 ('the revision is not looked at',Q,"where id = ?1 and revision = ?4 returning id","where id = ?1 and ?4 >= 0 returning id",A,'two tell it something'),
-('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, Option.some(row.value.revision), to)\n      return at",A,'two tell it something'),
+('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, was, text, due(at), Array.map(jobs, job.write))\n      return at",A,'two tell it something'),
 ('somebody else was first, and it gives up',P,"one < TRIES","one < 1",A,'two tell it something'),
-('the jobs are not kept with the row',P,"jobs: Array.map(jobs, job.write)","jobs: Array.map(jobs.slice(1), job.write)",A,'one tells it something'),
+('the jobs are not kept with the row',P,"Array.map(jobs, job.write)","Array.map(jobs.slice(1), job.write)",A,'one tells it something'),
 ('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",C,'SQLite says'),
-('done before it is done',P,DONE,"yield* done(n)\n        yield* goes(id, text, doing)",A,'one tells it something'),
+('done before it is done',P,WORK,"          yield* done(n)\n"+WORK,A,'one tells it something'),
 ('done before its answer is saved',P,"          if (e !== undefined) yield* send(id, e)","          yield* done(n)\n          if (e !== undefined) yield* send(id, e)",A,'one tells it something'),
-('a job is never marked done',P,DONE,"yield* goes(id, text, doing)",A,'one tells it something'),
-('the deadline is not saved',P,"    due: due(at),\n","    due: Option.none(),\n",A,'one tells it to wait'),
+('a job is never marked done',P,"          yield* done(n)\n",'',A,'one tells it something'),
+('the deadline is not saved',P,"was, text, due(at),","was, text, Option.none(),",A,'one tells it to wait'),
 ('a deadline put off for too long',P,"late(come, come + MINUTE)","late(come, come + 60 * MINUTE)",A,'one tells it to wait'),
-('a bad row stops the others',P,"        left.push({ id, what, why: did.failure })\n","        return yield* Undone.make({ left: [{ id, what, why: did.failure }] })\n",B,'one that cannot be opened'),
-('a state that was never proved is opened',P,"      Option.filter((at) => kinds.has(state.kind(at))),\n",'',B,'one that cannot be opened'),
+('a bad row stops the others',P,"Schema.is(Down)(why)\n","why !== undefined\n",B,'one that cannot be opened'),
+('a state that was never proved is opened',P,"Option.filter(state.read(text), known)","state.read(text)",B,'one that cannot be opened'),
 ('a second one replaces the first',Q,"on conflict do nothing returning id","on conflict do update set row = ?2 returning id",B,'it is saved'),
 ('SQL: a deadline a moment late',Q,"where due <= ?1","where due < ?1",C,'SQLite says'),
 ('SQL: a row is not put off',Q,"set due = ?2 where","set due = due + ?2 - ?2 where",C,'SQLite says'),
@@ -125,7 +125,7 @@ IN_SAVING = [
 ('SQL: not the oldest job',Q,"order by at, n limit 1","order by at, n desc limit 1",C,'SQLite says'),
 ('SQLite: half of it is kept',Q,"db.exec('rollback')","db.exec('commit')",C,'SQLite says'),
 ('SQLite: said before it is on the disk',Q,"synchronous = full","synchronous = normal",C,'what is on the disk'),
-('D1: each by itself',Q,"db.batch(Array.map(all, ({ sql, values }) => db.prepare(sql).bind(...values)))","Promise.all(Array.map(all, ({ sql, values }) => db.batch([db.prepare(sql).bind(...values)]))).then(Array.flatten)",C,'D1 says'),
+('D1: each by itself',Q,"db.batch(Array.map(all, ([sql, ...values]) => db.prepare(sql).bind(...values)))","Promise.all(Array.map(all, ([sql, ...values]) => db.batch([db.prepare(sql).bind(...values)]))).then(Array.flatten)",C,'D1 says'),
 ('Durable Object: half of it is kept',Q,"storage.transaction(async () => {","Promise.resolve().then(async () => {",C,'a Durable Object says'),
 ('Durable Object: no alarm',Q,"await storage.setAlarm(due.at)","await storage.getAlarm()",C,'a Durable Object wakes itself'),
 ('Durable Object: no alarm for what is due at once',Q,"select max(min(at), 1) as at","select min(at) as at",C,'a Durable Object wakes itself'),

@@ -15,27 +15,25 @@ export class Down extends Schema.TaggedError<Down, { readonly brand: unique symb
 export const Table = Schema.String.check(Schema.isPattern(/^[a-z_]+$/)).pipe(Schema.brand('Table'))
 export type Table = typeof Table.Type
 type Value = string | number | null
-export interface Ask {
-  readonly sql: string
-  readonly values: ReadonlyArray<Value>
-}
+type Ask = readonly [sql: string, ...values: ReadonlyArray<Value>]
 type Said = ReadonlyArray<ReadonlyArray<unknown>>
-/** Runs all of them in one transaction, in order, and gives the rows of each. `next` asks when something is due. */
-export type Run = (all: ReadonlyArray<Ask>, next: Ask) => Effect.Effect<Said, Down>
+/** Runs all of them in one transaction, in order, and gives the rows of each. They are all about that table. */
+type Run = (table: Table, all: ReadonlyArray<Ask>) => Effect.Effect<Said, Down>
 /** Where rows are. */
-export class Rows extends Context.Service<
-  Rows,
-  { readonly run: (table: Table, all: ReadonlyArray<Ask>) => Effect.Effect<Said, Down> }
->()('nononono/Rows') {}
+export class Rows extends Context.Service<Rows, { readonly run: Run }>()('nononono/Rows') {}
 
 /** All that is ever said to a database. */
 const sql_of = (t: Table) => ({
   tables: [
-    `create table if not exists ${t}_rows (id text primary key not null, revision integer not null, row text not null, due integer)`,
-    `create index if not exists ${t}_rows_due on ${t}_rows (due) where due is not null`,
-    `create table if not exists ${t}_jobs (n integer primary key autoincrement, id text not null, job text not null, at integer not null default 0)`,
-    `create index if not exists ${t}_jobs_at on ${t}_jobs (at, n)`,
-  ],
+    [
+      `create table if not exists ${t}_rows (id text primary key not null, revision integer not null, row text not null, due integer)`,
+    ],
+    [`create index if not exists ${t}_rows_due on ${t}_rows (due) where due is not null`],
+    [
+      `create table if not exists ${t}_jobs (n integer primary key autoincrement, id text not null, job text not null, at integer not null default 0)`,
+    ],
+    [`create index if not exists ${t}_jobs_at on ${t}_jobs (at, n)`],
+  ] as const,
   next: `select max(min(at), 1) as at from (select min(due) as at from ${t}_rows union all select min(at) from ${t}_jobs)`,
   read: `select revision, row from ${t}_rows where id = ?1`,
   create: `insert into ${t}_rows (id, row, due, revision) values (?1, ?2, ?3, 0) on conflict do nothing returning id`,
@@ -46,22 +44,7 @@ const sql_of = (t: Table) => ({
   take: `update ${t}_jobs set at = ?2 where n = (select n from ${t}_jobs where at <= ?1 order by at, n limit 1) returning n, id, job`,
   done: `delete from ${t}_jobs where n = ?1`,
 })
-const ask = (sql: string, ...values: ReadonlyArray<Value>): Ask => ({ sql, values })
-/** Makes the tables that are not there, in the first transaction of each. */
-const rows = (run: Run) => {
-  const made = new Set<Table>()
-  return Layer.succeed(Rows, {
-    run: (t, all) => {
-      const { tables, next } = sql_of(t)
-      const first = made.has(t) ? [] : Array.map(tables, (sql) => ask(sql))
-      return run([...first, ...all], ask(next)).pipe(
-        Effect.map(Array.drop(first.length)),
-        Effect.tap(() => Effect.sync(() => made.add(t))),
-        Effect.tapError(() => Effect.sync(() => made.delete(t))),
-      )
-    },
-  })
-}
+const rows = (run: Run) => Layer.succeed(Rows, { run })
 const down = (cause: unknown) => Down.make({ cause })
 
 /** SQLite in the program itself, of Node or of Bun: `sqlite(new DatabaseSync('rows.db'))`, or `':memory:'` in a test. */
@@ -73,12 +56,12 @@ export const sqlite = (db: {
 }) => {
   // It waits for its turn, and is on the disk before it answers.
   db.exec('pragma busy_timeout = 20000; pragma synchronous = full; pragma fullfsync = on')
-  return rows((all) =>
+  return rows((_, all) =>
     Effect.try({
       try: () => {
         db.exec('begin immediate')
         try {
-          const said = Array.map(all, ({ sql, values }) => db.prepare(sql).all(...values))
+          const said = Array.map(all, ([sql, ...values]) => db.prepare(sql).all(...values))
           db.exec('commit')
           return said
         } catch (cause) {
@@ -98,9 +81,9 @@ export const d1 = <A>(db: {
     all: Array<A>,
   ) => Promise<ReadonlyArray<{ readonly results: ReadonlyArray<unknown> }>>
 }) =>
-  rows((all) =>
+  rows((_, all) =>
     Effect.tryPromise({
-      try: () => db.batch(Array.map(all, ({ sql, values }) => db.prepare(sql).bind(...values))),
+      try: () => db.batch(Array.map(all, ([sql, ...values]) => db.prepare(sql).bind(...values))),
       catch: down,
     }).pipe(Effect.map(Array.map(({ results }) => results))),
   )
@@ -116,13 +99,13 @@ export const durable = (storage: {
   readonly getAlarm: () => Promise<number | null>
   readonly setAlarm: (at: number) => Promise<void>
 }) =>
-  rows((all, next) =>
+  rows((t, all) =>
     Effect.tryPromise({
       // The alarm is in the transaction too, and nobody else sets it meanwhile.
       try: () =>
         // @effect-diagnostics-next-line asyncFunction:off It is the storage that runs it, and undoes it when it fails.
         storage.transaction(async () => {
-          const said = Array.map([...all, next], ({ sql, values }) =>
+          const said = Array.map([...all, [sql_of(t).next] as const], ([sql, ...values]) =>
             Array.fromIterable(storage.sql.exec(sql, ...values)),
           )
           const due = said.pop()?.[0]
@@ -134,21 +117,18 @@ export const durable = (storage: {
     }),
   )
 
-/** What a row becomes, and the jobs it owes from then on. */
-export interface Next {
-  readonly text: string
-  readonly due: Option.Option<number>
-  readonly jobs: ReadonlyArray<string>
-}
 const Row = Schema.Struct({ revision: Schema.Int, row: Schema.String })
 const Late = Schema.Struct({ id: Schema.String })
 const Owed = Schema.Struct({ n: Schema.Int, id: Schema.String, job: Schema.String })
 /** What is kept of one machine. Each of these is one transaction. */
 export const kept = Effect.fnUntraced(function* (t: Table) {
-  const { run } = yield* Rows
-  const sql = sql_of(t)
-  const one = <A>(is: Schema.Codec<A, unknown>, all: Ask) =>
-    run(t, [all]).pipe(
+  const { tables, ...sql } = sql_of(t)
+  const rows = yield* Rows
+  /** First it makes the tables that are not there. */
+  const run = (...all: ReadonlyArray<Ask>) =>
+    Effect.map(rows.run(t, [...tables, ...all]), Array.drop(tables.length))
+  const one = <A>(is: Schema.Codec<A, unknown>, ...ask: Ask) =>
+    run(ask).pipe(
       Effect.flatMap(([found]) => Schema.decodeUnknownEffect(Schema.Array(is))(found)),
       Effect.mapBoth({
         onSuccess: Array.head,
@@ -156,20 +136,26 @@ export const kept = Effect.fnUntraced(function* (t: Table) {
       }),
     )
   return {
-    read: (id: string) => one(Row, ask(sql.read, id)),
+    read: (id: string) => one(Row, sql.read, id),
     /** Writes the row and adds the jobs, when the row is still as it was read: none, or that revision. Says whether it did. */
-    save: (id: string, was: Option.Option<number>, { text, due, jobs }: Next) => {
-      const values = [id, text, Option.getOrNull(due)]
-      const row = Option.match(was, {
-        onNone: () => ask(sql.create, ...values),
-        onSome: (revision) => ask(sql.move, ...values, revision),
+    save: (
+      id: string,
+      was: Option.Option<number>,
+      row: string,
+      due: Option.Option<number>,
+      jobs: ReadonlyArray<string>,
+    ) => {
+      const values = [id, row, Option.getOrNull(due)] as const
+      const first: Ask = Option.match(was, {
+        onNone: () => [sql.create, ...values],
+        onSome: (revision) => [sql.move, ...values, revision],
       })
-      const owed = Array.map(jobs, (job) => ask(sql.owe, id, job))
-      return Effect.map(run(t, [row, ...owed]), ([saved = []]) => saved.length > 0)
+      const owed = Array.map(jobs, (job) => [sql.owe, id, job] as const)
+      return Effect.map(run(first, ...owed), ([saved = []]) => saved.length > 0)
     },
     /** The row, and then the job, whose time came first. Nobody else gets it before `again`. */
-    late: (now: number, again: number) => one(Late, ask(sql.late, now, again)),
-    take: (now: number, again: number) => one(Owed, ask(sql.take, now, again)),
-    done: (n: number) => run(t, [ask(sql.done, n)]),
+    late: (now: number, again: number) => one(Late, sql.late, now, again),
+    take: (now: number, again: number) => one(Owed, sql.take, now, again),
+    done: (n: number) => run([sql.done, n]),
   }
 })

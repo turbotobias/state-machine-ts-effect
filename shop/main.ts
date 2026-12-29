@@ -34,7 +34,7 @@ const Rows = Layer.suspend(() => no.sqlite(new DatabaseSync(file)))
 
 const shop = Effect.gen(function* () {
   const from = yield* Clock.monotonicTimeNanos
-  const orders = yield* no.prove(order)
+  const orders = yield* order
   if (what === 'buy')
     return yield* Effect.forEach(
       Array.range(0, Number(many) - 1),

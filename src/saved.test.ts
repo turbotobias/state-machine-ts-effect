@@ -16,7 +16,10 @@ const A = Schema.Literals(['No', 'Asked', 'Yes'])
 const B = Schema.TaggedUnion({ No: {}, Waits: { until: no.Due }, Asked: {}, Yes: {} })
 const Told = Schema.TaggedUnion({ A: {}, B: {}, Late: {}, DidA: {}, DidB: {} })
 const Todo = Schema.TaggedUnion({ DoA: {}, DoB: {} })
-const pair = no.machine({ state: Schema.Struct({ a: A, b: B }), event: Told, job: Todo })({
+const pair = no.prove({
+  state: Schema.Struct({ a: A, b: B }),
+  event: Told,
+  job: Todo,
   start: { a: 'No', b: { _tag: 'No' } },
   on: (s, e, now, jobs) => {
     if (e._tag === 'A' && s.a === 'No') {
@@ -56,7 +59,7 @@ const pair = no.machine({ state: Schema.Struct({ a: A, b: B }), event: Told, job
     jobs: [{ _tag: 'DoA' }, { _tag: 'DoB' }],
   },
 })
-const Pair = Effect.runSync(no.prove(pair))
+const Pair = Effect.runSync(pair)
 
 type Said = ReadonlyArray<ReadonlyArray<unknown>>
 type Program = 'tells A' | 'tells B' | 'ticks'

@@ -109,11 +109,10 @@ it.effect('SQLite says what it has to, whatever is asked in whatever order', () 
 it.effect('what is on the disk is there for the next program', () =>
   Effect.gen(function* () {
     const file = `${yield* Folder}/rows.db`
-    const next = { text: 'first', due: Option.some(5), jobs: ['a job'] }
     const db = new DatabaseSync(file)
     yield* Effect.gen(function* () {
       const { save } = yield* kept(Table.make('m'))
-      yield* gives(save('x', Option.none(), next), true)
+      yield* gives(save('x', Option.none(), 'first', Option.some(5), ['a job']), true)
     }).pipe(Effect.provide(no.sqlite(db)))
     expect({ ...db.prepare('pragma synchronous').get() }).toEqual({ synchronous: 2 })
     expect({ ...db.prepare('pragma fullfsync').get() }).toEqual({ fullfsync: 1 })
