@@ -8,6 +8,7 @@ const MINUTE = 60_000
 /** A clock that goes when it is told, and rings what it was asked to. */
 const clock = () => {
   let now = 0
+  let behind = 0
   let asked: ReadonlyArray<{ readonly at: number; readonly run: () => void }> = []
   const waits: Array<number> = []
   const go = (ms: number) => {
@@ -22,7 +23,8 @@ const clock = () => {
     asked = [...asked, one]
     return () => void (asked = Array.filter(asked, (it) => it !== one))
   }
-  return { hands: { now: () => now, wait }, go, waits, set: () => asked.length }
+  const back = (ms: number) => void (behind += ms)
+  return { hands: { now: () => now - behind, wait }, go, back, waits, set: () => asked.length }
 }
 
 it('one that a page shows wakes by itself, and says so', () => {
@@ -63,16 +65,27 @@ it('jobs are done in the order they came', () => {
   seat.hear({ _tag: 'Pay', ask: machine.id('1') })
   expect(did).toEqual(['Ask', 'OnItsWay'])
 })
-it('a clock that was set back is waited for again', () => {
-  const { hands, waits } = clock()
-  let rings = () => {}
-  const seat = machine.live(order, () => {}, {
-    hands: { ...hands, wait: (ms, run) => (hands.wait(ms, run), (rings = run), () => {}) },
-  })
+it('a clock that is set back puts nothing off', () => {
+  const { hands, go, back, waits } = clock()
+  const seat = machine.live(order, () => {}, { hands })
   seat.hear({ _tag: 'Hold' })
-  // It rings, and it is still too early.
-  rings()
-  expect([seat.state.seat._tag, waits]).toEqual(['Held', [15 * MINUTE, 15 * MINUTE]])
+  go(5 * MINUTE)
+  back(60 * MINUTE)
+  go(10 * MINUTE)
+  expect(seat.state.seat._tag).toBe('Free')
+  seat.hear({ _tag: 'Hold' })
+  go(15 * MINUTE)
+  expect([seat.state.seat._tag, waits]).toEqual(['Free', [15 * MINUTE, 15 * MINUTE]])
+})
+it('a time further off than a timer goes is waited for in parts', () => {
+  const { hands, go, waits } = clock()
+  const longest = 2 ** 31 - 1
+  const { state: from } = machine.next(order, order.start, longest, { _tag: 'Hold' })
+  const seat = machine.live(order, () => {}, { from, hands })
+  go(longest)
+  expect(seat.state.seat._tag).toBe('Held')
+  go(15 * MINUTE)
+  expect([seat.state.seat._tag, waits]).toEqual(['Free', [longest, 15 * MINUTE]])
 })
 it('one that throws stops nothing else, and is heard', () => {
   const { hands, go } = clock()

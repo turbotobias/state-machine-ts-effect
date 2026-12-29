@@ -82,8 +82,7 @@ export const next = (m, from, now, ...told) => {
 const HANDS = {
     now: () => Date.now(),
     wait: (ms, run) => {
-        // Longer than this a timer comes at once.
-        const timer = setTimeout(run, Math.min(ms, 2 ** 31 - 1));
+        const timer = setTimeout(run, ms);
         return () => clearTimeout(timer);
     },
 };
@@ -109,6 +108,9 @@ export const live = (m, work, { from = m.start, hands = HANDS } = {}) => {
             });
         }
     };
+    let latest = hands.now();
+    /** It never goes back. Somebody sets the clock, and what comes in a minute would come an hour and a minute later. */
+    const time = (at = hands.now()) => (latest = Math.max(latest, at));
     const set = (due) => {
         if (due === alarm?.due)
             return;
@@ -116,14 +118,19 @@ export const live = (m, work, { from = m.start, hands = HANDS } = {}) => {
         alarm = undefined;
         if (due === undefined || asleep)
             return;
+        const left = Math.max(0, due - time());
+        // Longer than this a timer comes at once.
+        const ms = Math.min(left, 2 ** 31 - 1);
+        const until = latest + ms;
         const rings = () => {
             alarm = undefined;
+            time(until);
             move();
         };
-        alarm = { due, stop: hands.wait(Math.max(0, due - hands.now()), rings) };
+        alarm = { due, stop: hands.wait(ms, rings) };
     };
     const move = (...told) => {
-        const to = next(m, state, hands.now(), ...told);
+        const to = next(m, state, time(), ...told);
         const moved = to.state !== state;
         state = to.state;
         set(to.due);
