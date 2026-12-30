@@ -1,5 +1,12 @@
 # State machine for TypeScript and Effect
 
+**Your compiler lets this through, but our state machine doesn’t.**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/invitation-night.webp">
+  <img src=".github/invitation-day.webp" width="840" alt="An invitation to dinner at Nora’s. It expired on Friday, and it still says: You’re in!">
+</picture>
+
 **No unintended state.** You write what something can be and what can happen to it, with Effect Schema. Every event is tried
 in every state before it may run.
 
@@ -16,7 +23,7 @@ It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, 
 pnpm add github:turbotobias/state-machine-ts-effect#v0.2.7
 ```
 
-A machine is its types and a few functions:
+This is the invitation on the card. A machine is its types and a few functions:
 
 ```ts
 /** An invitation: it runs out after a week, and nobody gets in late. */
@@ -87,6 +94,12 @@ it.effect('nobody gets in late', () =>
     `)
   }),
 )
+```
+
+Let an expired one in, as on the card. It compiles, and it is refused:
+
+```text
+it breaks NobodyGetsInLate: Expired on Accept -> Accepted
 ```
 
 It is also proved by itself, the first time it runs anywhere but in production. There it is not: a bundler that sets
