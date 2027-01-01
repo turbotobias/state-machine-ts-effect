@@ -1,6 +1,6 @@
 {
   "name": "@turbotobias/typescript-machine",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "State machines in TypeScript, on Effect Schema, that cannot reach an unintended state: every event is tried in every state before one may run.",
   "keywords": [
     "cloudflare-d1",

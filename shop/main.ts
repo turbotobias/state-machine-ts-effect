@@ -50,10 +50,10 @@ const shop = Effect.gen(function* () {
     ).pipe(Effect.provide(Rows))
   if (what === 'work')
     return yield* orders
-      .tick((id, job) =>
+      .tick((id, job, key) =>
         Effect.gen(function* () {
           if (job._tag !== 'Ask') return
-          yield* Console.log(`asked ${id} ${machine.text(job.ask)}`)
+          yield* Console.log(`asked ${id} ${machine.text(job.ask)} ${key}`)
           return { _tag: 'Paid', receipt: job.ask } as const
         }),
       )

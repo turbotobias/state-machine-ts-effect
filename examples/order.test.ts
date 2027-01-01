@@ -74,6 +74,59 @@ it.effect('it is saved, and does what it owes', () =>
   }).pipe(Effect.provide(memory())),
 )
 
+/** Two seats are paid for, and the bank answers a minute later: with which key was it asked, each time? */
+const asked_with = Effect.gen(function* () {
+  const keys: Array<string> = []
+  let down = true
+  const tick = orders.tick((_, job, key) =>
+    Effect.gen(function* () {
+      if (job._tag !== 'Ask') return
+      keys.push(key)
+      if (down) return yield* Effect.fail('the bank does not answer')
+      return { _tag: 'Paid', receipt: job.ask } as const
+    }),
+  )
+  for (const id of ['seat 1', 'seat 2']) {
+    yield* orders.create(id)
+    yield* orders.send(id, { _tag: 'Hold' })
+    yield* orders.send(id, { _tag: 'Pay', ask: machine.id('ask 1') })
+  }
+  const undone = yield* Effect.flip(tick)
+  expect(undone._tag).toBe('Undone')
+  down = false
+  yield* TestClock.adjust(Duration.minutes(1))
+  yield* tick
+  yield* gives(seat_of('seat 2'), 'Sold')
+  return keys
+})
+it.effect('a job is tried again with the same key, and no other has it', () =>
+  Effect.gen(function* () {
+    const keys = yield* Effect.provide(asked_with, memory())
+    expect(keys.slice(2)).toEqual(keys.slice(0, 2))
+    const others = yield* Effect.provide(asked_with, memory())
+    expect(Array.dedupe([...keys, ...others]).length).toBe(4)
+  }),
+)
+it.effect('a job with no answer, or one that changes nothing, is done once', () =>
+  Effect.gen(function* () {
+    const told: Array<string> = []
+    const tick = orders.tick((id) =>
+      Effect.sync(() => {
+        told.push(id)
+        return id === 'seat 1' ? ({ _tag: 'Refused' } as const) : undefined
+      }),
+    )
+    for (const id of ['seat 1', 'seat 2']) {
+      yield* orders.create(id)
+      yield* orders.send(id, { _tag: 'Pay', ask: machine.id('ask 1') })
+    }
+    yield* tick
+    yield* TestClock.adjust(Duration.minutes(1))
+    yield* tick
+    expect(told).toEqual(['seat 1', 'seat 2'])
+  }).pipe(Effect.provide(memory())),
+)
+
 it.effect('a hold runs out by itself', () =>
   Effect.gen(function* () {
     const db = new DatabaseSync(':memory:')

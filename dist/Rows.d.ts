@@ -8,7 +8,7 @@ declare const Down_base: Schema.Class<Down, Schema.TaggedStruct<"Down", {
 }>, import("effect/Cause").YieldableError & {
     readonly brand: unique symbol;
 }>;
-/** It was not reached, or its answer was lost. Tell it again: what was saved already changes nothing. */
+/** It was not reached, or its answer was lost. Look before you tell it again: it may have been saved. */
 export declare class Down extends Down_base {
 }
 /** Only these letters are ever a part of a statement. Everything else is bound. */
@@ -60,14 +60,18 @@ export declare const kept: (t: string & import("effect/Brand").Brand<"Table">) =
         readonly revision: number;
         readonly row: string;
     }>, Down, never>;
-    /** Writes the row and adds the jobs, when the row is still as it was read: none, or that revision. Says whether it did. */
-    save: (id: string, was: Option.Option<number>, row: string, due: Option.Option<number>, jobs: ReadonlyArray<string>) => Effect.Effect<boolean, Down, never>;
+    /**
+     * Writes the row, adds the jobs, and takes away the one that this is the answer of, when the row is still as it was read:
+     * none, or that revision. Says whether it did.
+     */
+    save: (id: string, was: Option.Option<number>, row: string, due: Option.Option<number>, jobs: ReadonlyArray<string>, did: Option.Option<number>) => Effect.Effect<boolean, Down, never>;
     /** The row, and then the job, whose time came first. Nobody else gets it before `again`. */
     late: (now: number, again: number) => Effect.Effect<Option.Option<{
         readonly id: string;
     }>, Down, never>;
     take: (now: number, again: number) => Effect.Effect<Option.Option<{
         readonly n: number;
+        readonly key: string;
         readonly id: string;
         readonly job: string;
     }>, Down, never>;

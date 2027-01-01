@@ -6,7 +6,7 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import { refuse } from './Machine.js';
-/** It was not reached, or its answer was lost. Tell it again: what was saved already changes nothing. */
+/** It was not reached, or its answer was lost. Look before you tell it again: it may have been saved. */
 export class Down extends Schema.TaggedError()('Down', {
     cause: Schema.Defect(),
 }) {
@@ -25,7 +25,7 @@ const sql_of = (t) => ({
         ],
         [`create index if not exists ${t}_rows_due on ${t}_rows (due) where due is not null`],
         [
-            `create table if not exists ${t}_jobs (n integer primary key autoincrement, id text not null, job text not null, at integer not null default 0)`,
+            `create table if not exists ${t}_jobs (n integer primary key autoincrement, key text not null default (lower(hex(randomblob(16)))), id text not null, job text not null, at integer not null default 0)`,
         ],
         [`create index if not exists ${t}_jobs_at on ${t}_jobs (at, n)`],
     ],
@@ -36,8 +36,10 @@ const sql_of = (t) => ({
     // It goes in only when the one before it did, and the first only with the row.
     owe: `insert into ${t}_jobs (id, job) select ?1, ?2 where changes() > 0`,
     late: `update ${t}_rows set due = ?2 where id = (select id from ${t}_rows where due <= ?1 order by due, id limit 1) returning id`,
-    take: `update ${t}_jobs set at = ?2 where n = (select n from ${t}_jobs where at <= ?1 order by at, n limit 1) returning n, id, job`,
+    take: `update ${t}_jobs set at = ?2 where n = (select n from ${t}_jobs where at <= ?1 order by at, n limit 1) returning n, key, id, job`,
     done: `delete from ${t}_jobs where n = ?1`,
+    // With its answer, or not at all.
+    answered: `delete from ${t}_jobs where n = ?1 and changes() > 0`,
 });
 const rows = (run) => Layer.succeed(Rows, { run });
 const down = (cause) => Down.make({ cause });
@@ -87,7 +89,12 @@ export const durable = (storage) => rows((t, all) => Effect.tryPromise({
 }));
 const Row = Schema.Struct({ revision: Schema.Int, row: Schema.String });
 const Late = Schema.Struct({ id: Schema.String });
-const Owed = Schema.Struct({ n: Schema.Int, id: Schema.String, job: Schema.String });
+const Owed = Schema.Struct({
+    n: Schema.Int,
+    key: Schema.String,
+    id: Schema.String,
+    job: Schema.String,
+});
 /** What is kept of one machine. Each of these is one transaction. */
 export const kept = Effect.fnUntraced(function* (t) {
     const { tables, ...sql } = sql_of(t);
@@ -100,15 +107,19 @@ export const kept = Effect.fnUntraced(function* (t) {
     }));
     return {
         read: (id) => one(Row, sql.read, id),
-        /** Writes the row and adds the jobs, when the row is still as it was read: none, or that revision. Says whether it did. */
-        save: (id, was, row, due, jobs) => {
+        /**
+         * Writes the row, adds the jobs, and takes away the one that this is the answer of, when the row is still as it was read:
+         * none, or that revision. Says whether it did.
+         */
+        save: (id, was, row, due, jobs, did) => {
             const values = [id, row, Option.getOrNull(due)];
             const first = Option.match(was, {
                 onNone: () => [sql.create, ...values],
                 onSome: (revision) => [sql.move, ...values, revision],
             });
             const owed = Array.map(jobs, (job) => [sql.owe, id, job]);
-            return Effect.map(run(first, ...owed), ([saved = []]) => saved.length > 0);
+            const over = did.pipe(Option.map((n) => [sql.answered, n]), Option.toArray);
+            return Effect.map(run(first, ...owed, ...over), ([saved = []]) => saved.length > 0);
         },
         /** The row, and then the job, whose time came first. Nobody else gets it before `again`. */
         late: (now, again) => one(Late, sql.late, now, again),

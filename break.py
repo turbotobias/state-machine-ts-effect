@@ -118,11 +118,11 @@ BY_HAND = [
 ]
 P, Q, L = 'src/Kept.ts', 'src/Rows.ts', 'src/Live.ts'
 A, B, C, V = 'src/saved.test.ts', 'examples/order.test.ts', 'places/places.test.ts', 'examples/live.test.ts'
-SAVE = "if (yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))) return to.state\n"
+SAVE = "if (yield* save(id, was, text, due_of(to.due), jobs, did)) return to.state\n"
 WORK = "          const what = yield* opened(job.read(text), text)\n"
 IN_SAVING = [
 ('the revision is not looked at',Q,"where id = ?1 and revision = ?4 returning id","where id = ?1 and ?4 >= 0 returning id",A,'two tell it something'),
-('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))\n      return to.state\n",A,'two tell it something'),
+('somebody else was first, and nobody notices',P,SAVE,"yield* save(id, was, text, due_of(to.due), jobs, did)\n      return to.state\n",A,'two tell it something'),
 ('somebody else was first, and it gives up',P,"one < TRIES","one < 1",A,'two tell it something'),
 ('the jobs are not kept with the row',P,"Array.map(to.jobs, job.write)","Array.map(to.jobs.slice(1), job.write)",A,'one tells it something'),
 ('the jobs of a row that was not saved',Q,"select ?1, ?2 where changes() > 0","select ?1, ?2",A,'two tell it the same'),
@@ -140,8 +140,14 @@ IN_SAVING = [
 ('it is not proved where it runs',"src/Prove.ts","  return { ...m, [SURE]: prove_once }\n","  return prove_once.length === 0 ? m : m\n",B,'a wrong one does not run'),
 ('the proof goes to every page',"src/Prove.ts","if (process.env.NODE_ENV === 'production') return m\n","",'examples/page.test.ts','the proof is left out'),
 ('done before it is done',P,WORK,"          yield* done(n)\n"+WORK,A,'one tells it something'),
-('done before its answer is saved',P,"          if (e !== undefined) yield* send(id, e)","          yield* done(n)\n          if (e !== undefined) yield* send(id, e)",A,'one tells it something'),
-('a job is never marked done',P,"          yield* done(n)\n",'',A,'one tells it something'),
+('a job is never marked done',P,"? done(n) :","? Effect.void :",B,'a job with no answer'),
+('its answer is saved, and the job is still owed',P,"turn(id, [e], Option.some(n))","turn(id, [e])",A,'one tells it something'),
+('its answer is saved, and then that it is done',P,"turn(id, [e], Option.some(n))","Effect.andThen(turn(id, [e]), done(n))",A,'one tells it something'),
+('done, and its answer was not saved',Q,"where n = ?1 and changes() > 0","where n = ?1",A,'one does a job while another'),
+('an answer that changes nothing, and the job is still owed',P,"if (same && Option.isNone(did)) ","if (same) ",B,'a job with no answer'),
+('another key each time',Q,"set at = ?2 where","set at = ?2, key = lower(hex(randomblob(16))) where",B,'the same key'),
+('a key that another job has',Q,"default (lower(hex(randomblob(16))))","default 'a key'",B,'the same key'),
+('a key that is the same in every database',Q,"returning n, key, id, job","returning n, cast(n as text) as key, id, job",B,'the same key'),
 ('the deadline is not saved',P,"was, text, due_of(to.due),","was, text, Option.none(),",A,'one tells it to wait'),
 ('a deadline put off for too long',P,"late(come, come + MINUTE)","late(come, come + 60 * MINUTE)",A,'one tells it to wait'),
 ('a bad row stops the others',P,"Schema.is(Down)(why)\n","why !== undefined\n",B,'one that cannot be opened'),

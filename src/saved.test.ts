@@ -3,6 +3,7 @@ import { expect, it } from '@effect/vitest'
 import * as Array from 'effect/Array'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -74,6 +75,8 @@ interface World {
   readonly kept: Said
   readonly file: Uint8Array
   readonly did: ReadonlyArray<string>
+  /** With which key each was done. */
+  readonly keys: ReadonlyArray<readonly [job: string, key: string]>
   readonly now: number
   readonly all: ReadonlyArray<Running>
 }
@@ -100,6 +103,7 @@ const one_more = (w: World, one: Running) => {
   const db = new DatabaseSync(':memory:')
   db.deserialize(w.file)
   const did = [...w.did]
+  const keys = [...w.keys]
   const said = [...one.said]
   const stopped = machine.Down.make({ cause: 'stopped' })
   let at = 0
@@ -112,10 +116,11 @@ const one_more = (w: World, one: Running) => {
       const it = said[at++]
       return it === undefined || at > one.said.length + 1 ? yield* stopped : it
     })
-  const work = (_: string, job: typeof Todo.Type) =>
+  const work = (_: string, job: typeof Todo.Type, key: string) =>
     next(
       Effect.sync(() => {
         did.push(job._tag)
+        keys.push([job._tag, key])
         return []
       }),
     ).pipe(Effect.as<typeof Told.Type>({ _tag: job._tag === 'DoA' ? 'DidA' : 'DidB' }))
@@ -141,26 +146,58 @@ const one_more = (w: World, one: Running) => {
       Effect.provideService(Clock.Clock, at_time(w.now)),
     ),
   )
-  const after = { kept: contents(db), file: db.serialize(), did, running: { ...one, said, ended } }
+  const after = {
+    kept: contents(db),
+    file: db.serialize(),
+    did,
+    keys,
+    running: { ...one, said, ended },
+  }
   db.close()
   return after
 }
+const Row = Schema.is(Schema.Struct({ row: Schema.String }))
+const Owed = Schema.is(Schema.Struct({ job: Schema.String }))
+/** What is never so, not even for a moment. */
+const never = ({ kept: [rows = [], jobs = []], keys }: Pick<World, 'kept' | 'keys'>) => {
+  const owes = (job: typeof Todo.Type) =>
+    Array.some(Array.filter(jobs, Owed), (one) => one.job.includes(job._tag))
+  const again = Array.some(Array.filter(rows, Row), ({ row }) =>
+    Option.exists(
+      machine.read(pair, row),
+      ({ a, b }) =>
+        (a === 'Yes' && owes({ _tag: 'DoA' })) || (b._tag === 'Yes' && owes({ _tag: 'DoB' })),
+    ),
+  )
+  if (again) return 'a job is still owed when its answer is saved'
+  // A key is of one job, and a job has one key.
+  const differ = Array.some(keys, ([job, key]) =>
+    Array.some(keys, ([other, its]) => (job === other) !== (key === its)),
+  )
+  return differ ? 'a key is not the same each time, or is of two jobs' : undefined
+}
 const step = (w: World, one: Running): World => {
   const { running: after, ...rest } = one_more(w, one)
+  const wrong = never(rest)
+  if (wrong !== undefined) return refuse(wrong)
   return { ...w, ...rest, all: Array.map(w.all, (other) => (other === one ? after : other)) }
+}
+
+/** It comes by, with nobody in its way. */
+const alone = (w: World, program: Program): World => {
+  let one = running(program)
+  let c: World = { ...w, all: [one] }
+  while (!one.ended) {
+    c = step(c, one)
+    one = c.all[0] ?? one
+  }
+  return c
 }
 
 /** Everybody has gone. One more comes by, twice, a minute apart, with nobody in its way: is all as it was promised? */
 const afterwards = (w: World): string | undefined => {
   let c = w
-  for (let i = 0; i < 2; i++) {
-    let last = running('ticks')
-    c = { ...c, now: c.now + 60_000, all: [last] }
-    while (!last.ended) {
-      c = step(c, last)
-      last = c.all[0] ?? last
-    }
-  }
+  for (let i = 0; i < 2; i++) c = alone({ ...c, now: c.now + 60_000 }, 'ticks')
   const db = new DatabaseSync(':memory:')
   db.deserialize(c.file)
   const { a, b } = Pair.look('x').pipe(Effect.provide(machine.sqlite(db)), Effect.runSync)
@@ -182,14 +219,16 @@ const afterwards = (w: World): string | undefined => {
     return 'a job was done for what never happened'
   return undefined
 }
-const crowd = (programs: ReadonlyArray<Program>) => {
+/** Every order in which they can go on and die, after some have come by. */
+const crowd = (programs: ReadonlyArray<Program>, before: ReadonlyArray<Program> = []) => {
   const db = new DatabaseSync(':memory:')
   Pair.create('x').pipe(Effect.provide(machine.sqlite(db)), Effect.runSync)
-  const start = { kept: contents(db), file: db.serialize(), did: [], now: 0 }
+  const first = { kept: contents(db), file: db.serialize(), did: [], keys: [], now: 0, all: [] }
+  const start = Array.reduce(before, first, alone)
   const all = explore<World>(
     [{ ...start, all: Array.map(programs, running) }],
     // @effect-diagnostics-next-line globalJson:off Only a name for it, of plain values.
-    (w) => JSON.stringify({ ...w, file: 0 }),
+    (w) => JSON.stringify({ ...w, file: 0 }).replace(/[0-9a-f]{32}/g, 'a key'),
     (w) => {
       const alive = Array.filter(w.all, (one) => !one.ended && !one.died)
       const wrong = alive.length === 0 ? afterwards(w) : undefined
@@ -212,6 +251,8 @@ const crowd = (programs: ReadonlyArray<Program>) => {
 it('two tell it something, and either dies anywhere', () => crowd(['tells A', 'tells B']))
 it('two tell it the same', () => crowd(['tells A', 'tells A']))
 it('one tells it something while another does the jobs', () => crowd(['tells A', 'ticks']))
+it('one does a job while another tells it something', () =>
+  crowd(['tells B', 'ticks'], ['tells A']))
 it('one tells it to wait while another does what has come', () => crowd(['tells B', 'ticks']))
 it('two do the jobs', () => crowd(['tells A', 'ticks', 'ticks']))
 it('two do what has come', () => crowd(['tells B', 'ticks', 'ticks']))

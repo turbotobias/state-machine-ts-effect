@@ -61,8 +61,12 @@ export const kept = <S, E extends Tagged, J, L extends string>(m: SavedMachine<S
     )
   const open = (text: string) => opened(Option.filter(state.read(text), known), text)
 
-  /** Reads, moves and saves, again from the start when somebody else was first. */
-  const turn = Effect.fn('machine.turn')(function* (id: string, ...told: ReadonlyArray<E>) {
+  /** Reads, moves and saves, again from the start when somebody else was first. `did` is the job that this is the answer of. */
+  const turn = Effect.fn('machine.turn')(function* (
+    id: string,
+    told: ReadonlyArray<E>,
+    did = Option.none<number>(),
+  ) {
     yield* Effect.annotateCurrentSpan({ table })
     const { read, save } = yield* saved
     for (let one = 0; one < TRIES; one++) {
@@ -74,33 +78,43 @@ export const kept = <S, E extends Tagged, J, L extends string>(m: SavedMachine<S
       const text = state.write(to.state)
       // What was not proved does not happen: it stops here, before anything is kept.
       if (!known(to.state)) return yield* Unknown.make({ text })
-      if (text === row.value.row && to.jobs.length === 0) return to.state
+      const same = text === row.value.row && to.jobs.length === 0
+      if (same && Option.isNone(did)) return to.state
       const was = Option.some(row.value.revision)
-      if (yield* save(id, was, text, due_of(to.due), Array.map(to.jobs, job.write))) return to.state
+      const jobs = Array.map(to.jobs, job.write)
+      if (yield* save(id, was, text, due_of(to.due), jobs, did)) return to.state
     }
     return yield* Down.make({ cause: `${TRIES} others were first` })
   })
   /** What it is now, after everything whose time has come. */
-  const look = (id: string) => turn(id)
+  const look = (id: string) => turn(id, [])
   /** Tells it something, after everything whose time has come. Gives what it is then. */
-  const send = (id: string, e: E) => turn(id, e)
+  const send = (id: string, e: E) => turn(id, [e])
 
   return {
     /** A new one, saved. Says whether there was none by that id. */
     create: (id: string) =>
       Effect.flatMap(saved, ({ save }) =>
-        save(id, Option.none(), state.write(m.start), due_of(next(m, m.start, 0).due), []),
+        save(
+          id,
+          Option.none(),
+          state.write(m.start),
+          due_of(next(m, m.start, 0).due),
+          [],
+          Option.none(),
+        ),
       ),
     send,
     look,
     /**
      * Everything whose time has come: deadlines, and then the jobs, the oldest first. `work` does one, and gives the event
-     * that comes of it, if any does. When it fails, nobody knows, and it is done again: so give its id to whoever does it.
-     * What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send` whose
-     * job should not wait for that.
+     * that comes of it, if any does. That it is done is saved with that event, or not at all. When it fails, or takes more
+     * than a minute, it is done again with the same `key`, which no other job has: give that to whoever does it. What can
+     * not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send` whose job
+     * should not wait for that.
      */
     tick: Effect.fn('machine.tick')(function* <X, R>(
-      work: (id: string, job: J) => Effect.Effect<E | void, X, R>,
+      work: (id: string, job: J, key: string) => Effect.Effect<E | void, X, R>,
     ) {
       const { late, take, done } = yield* saved
       const left: Array<Undone['left'][number]> = []
@@ -122,12 +136,11 @@ export const kept = <S, E extends Tagged, J, L extends string>(m: SavedMachine<S
         const now = yield* Clock.currentTimeMillis
         const owed = yield* take(now, now + MINUTE)
         if (Option.isNone(owed)) break
-        const { n, id, job: text } = owed.value
+        const { n, key, id, job: text } = owed.value
         yield* Effect.gen(function* () {
           const what = yield* opened(job.read(text), text)
-          const e = yield* work(id, what)
-          if (e !== undefined) yield* send(id, e)
-          yield* done(n)
+          const e = yield* work(id, what, key)
+          yield* e === undefined ? done(n) : turn(id, [e], Option.some(n))
         }).pipe(told(id, text))
       }
       if (left.length > 0) return yield* Undone.make({ left })

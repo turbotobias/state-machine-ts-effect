@@ -71,7 +71,7 @@ Use https://github.com/turbotobias/typescript-machine here. Its README says when
 **By hand.**
 
 ```bash
-pnpm add github:turbotobias/typescript-machine#v0.3.0
+pnpm add github:turbotobias/typescript-machine#v0.4.0
 ```
 
 | Needs | Runs in |
@@ -337,7 +337,7 @@ const program = Effect.gen(function* () {
   yield* invites.create('ada')
   yield* invites.send('ada', { _tag: 'Send' })
   // Every minute: do what is due.
-  yield* invites.tick((id, job) => (job._tag === 'Mail' ? mail(id) : welcome(id)))
+  yield* invites.tick((id, job, key) => (job._tag === 'Mail' ? mail(id, key) : welcome(id, key)))
 }).pipe(Effect.provide(rows))
 ```
 
@@ -347,13 +347,15 @@ const program = Effect.gen(function* () {
 | Cloudflare D1 | `machine.d1(env.DB)` | A cron |
 | A Durable Object | `machine.durable(ctx.storage)` | Its `alarm()`. It sets the alarm itself |
 
-The state and its jobs are saved together, or not at all. A job that fails is tried again after a minute.
+The state and its jobs are saved together, or not at all. A job's answer and its “done” are saved together too.
+
+A job that fails is tried again after a minute, with the same `key`. No other job has that key. Give it to whoever does the job. Many mail and payment services skip a key they have seen.
 
 ## What it can’t do, on purpose
 
 | It can’t | Why not |
 | --- | --- |
-| **Do a job exactly once** | Nobody can. Your app can crash after the mail is sent, but before that is saved. So the job runs again. Give it an id, and the second one is skipped |
+| **Do a job exactly once** | Nobody can. Your app can crash after the mail is sent, but before that is saved. So the job runs again, with the same `key`. Give the key to the mail service, and it skips the second one |
 | **Look outside itself** | The same box must always give the same answer. If it could look at the clock or your variables, testing every box would prove nothing |
 | **Take any number or text** | There would be no end of boxes to try. Name the values it can have, or keep it outside and send its id |
 | **Be shared by an app and its server** | You update one before the other. Then they no longer agree on the states. Send events instead |

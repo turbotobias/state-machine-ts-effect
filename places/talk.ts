@@ -32,6 +32,7 @@ const model = () => {
       row: string,
       due: Option.Option<number>,
       owed: ReadonlyArray<string>,
+      did: Option.Option<number>,
     ) =>
       Effect.sync(() => {
         const there = Option.map(find(id), ({ revision }) => revision)
@@ -39,6 +40,7 @@ const model = () => {
         const revision = Option.match(was, { onNone: () => 0, onSome: (n) => n + 1 })
         rows = [...Array.filter(rows, (row) => row.id !== id), { id, revision, row, due }]
         jobs = [...jobs, ...Array.map(owed, (job) => ({ n: ++last, id, job, at: 0 }))]
+        jobs = Array.filter(jobs, ({ n }) => n !== Option.getOrUndefined(did))
         return true
       }),
     late: (now: number, again: number) =>
@@ -82,7 +84,8 @@ const play = <X, R>(seed: number, one: Asked<X, R>, other: Asked<X, R>) => {
     const was = pick(4) === 0 ? Option.none() : Option.some(pick(6))
     const due = pick(2) === 0 ? Option.some(id === 'X' ? 9 : 3) : Option.none()
     const jobs = pick(2) === 0 ? ['one', `two ${id}`, 'three'] : []
-    return [one.save(id, was, `it's ${i} "${id}" ü`, due, jobs)]
+    const did = pick(3) === 0 ? Option.some(1 + pick(2)) : Option.none()
+    return [one.save(id, was, `it's ${i} "${id}" ü`, due, jobs, did)]
   }
   return Effect.forEach(Array.range(1, 40), (i) => Effect.all(ask(i), { concurrency: 1 }), {
     concurrency: 1,
@@ -96,18 +99,48 @@ interface Asked<X, R> {
     row: string,
     due: Option.Option<number>,
     owed: ReadonlyArray<string>,
+    did: Option.Option<number>,
   ) => Effect.Effect<unknown, X, R>
   readonly late: (now: number, again: number) => Effect.Effect<unknown, X, R>
   readonly take: (now: number, again: number) => Effect.Effect<unknown, X, R>
   readonly done: (n: number) => Effect.Effect<unknown, X, R>
 }
 export const wanted = (seed: number) => play(seed * 7, model(), model())
+/** The same without the keys, which are another each time. One that is not as it was, or is of two jobs, is told. */
+const without_keys = <A extends { readonly n: number; readonly key: string }, X, R>(
+  is: Omit<Asked<X, R>, 'take'> & {
+    readonly take: (now: number, again: number) => Effect.Effect<Option.Option<A>, X, R>
+  },
+  keys: Map<string, string>,
+  name: string,
+): Asked<X, R> => ({
+  ...is,
+  take: (now, again) =>
+    Effect.map(
+      is.take(now, again),
+      Option.map(({ key, ...owed }) => {
+        const whose = `${name} ${owed.n}`
+        if ((keys.get(key) ?? whose) !== whose || !/^[0-9a-f]{32}$/.test(key)) return key
+        const other = Array.some(
+          Array.fromIterable(keys),
+          ([its, job]) => job === whose && its !== key,
+        )
+        keys.set(key, whose)
+        return other ? key : owed
+      }),
+    ),
+})
 /** In tables of its own, for they are not empty after. */
 export const said = Effect.fnUntraced(function* (seed: number) {
   const name = Table.make(`m${String.repeat(seed)('_a')}`)
   const one = yield* kept(name)
   const other = yield* kept(Table.make(`${name}_other`))
-  const all = yield* play(seed * 7, one, other)
+  const keys = new Map<string, string>()
+  const all = yield* play(
+    seed * 7,
+    without_keys(one, keys, 'one'),
+    without_keys(other, keys, 'other'),
+  )
   // Half of it can not be done, so nothing of it is.
   const { run } = yield* Rows
   const row = `insert into ${name}_rows (id, revision, row) values ('Z', 0, 'half')`

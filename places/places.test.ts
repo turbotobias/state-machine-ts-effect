@@ -112,7 +112,10 @@ it.effect('what is on the disk is there for the next program', () =>
     const db = new DatabaseSync(file)
     yield* Effect.gen(function* () {
       const { save } = yield* kept(Table.make('m'))
-      yield* gives(save('x', Option.none(), 'first', Option.some(5), ['a job']), true)
+      yield* gives(
+        save('x', Option.none(), 'first', Option.some(5), ['a job'], Option.none()),
+        true,
+      )
     }).pipe(Effect.provide(machine.sqlite(db)))
     expect({ ...db.prepare('pragma synchronous').get() }).toEqual({ synchronous: 2 })
     expect({ ...db.prepare('pragma fullfsync').get() }).toEqual({ fullfsync: 1 })
@@ -120,8 +123,10 @@ it.effect('what is on the disk is there for the next program', () =>
       const { read, late, take } = yield* kept(Table.make('m'))
       yield* gives(read('x'), Option.some({ revision: 0, row: 'first' }))
       yield* gives(late(5, 60), Option.some({ id: 'x' }))
-      yield* gives(take(0, 60), Option.some({ n: 1, id: 'x', job: 'a job' }))
+      const owed = yield* take(0, 60)
+      expect(Option.getOrThrow(owed)).toMatchObject({ n: 1, id: 'x', job: 'a job' })
       yield* gives(take(59, 119), Option.none())
+      yield* gives(take(60, 120), owed)
     }).pipe(Effect.provide(machine.sqlite(new DatabaseSync(file))))
   }).pipe(Effect.provide(NodeFileSystem.layer)),
 )
