@@ -15,7 +15,7 @@ export class Down extends Schema.TaggedError()('Down', {
 export const Table = Schema.String.check(Schema.isPattern(/^[a-z_]+$/)).pipe(Schema.brand('Table'));
 export const table_of = (name) => Schema.is(Table)(name) ? name : refuse(`a table is named with a to z and _, and not ${name}`);
 /** Where rows are. */
-export class Rows extends Context.Service()('state-machine/Rows') {
+export class Rows extends Context.Service()('typescript-machine/Rows') {
 }
 /** All that is ever said to a database. */
 const sql_of = (t) => ({

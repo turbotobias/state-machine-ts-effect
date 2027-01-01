@@ -20,9 +20,9 @@ const held = (mark, look, all) => ({
     copy: (one, each, name) => each(one, mark, name),
 });
 const HELD = {
-    'state-machine/Id': held('#', 'string', ({ ids }) => ids),
-    'state-machine/Turn': held('~', 'number', ({ turns }) => turns),
-    'state-machine/Due': held('@', 'number', () => [0]),
+    'typescript-machine/Id': held('#', 'string', ({ ids }) => ids),
+    'typescript-machine/Turn': held('~', 'number', ({ turns }) => turns),
+    'typescript-machine/Due': held('@', 'number', () => [0]),
 };
 const word = (is) => ({
     ...held('', `${typeof is} (${globalThis.String(is)})`, () => [is]),

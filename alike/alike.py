@@ -2,7 +2,7 @@
 
     python3 alike.py [SEED] [HOW MANY]
 
-It needs Blood, Rust and Swift, and state-machine-blood, state-machine-rust and state-machine-swift in folders beside
+It needs Blood, Rust and Swift, and blood-machine, rust-machine and swift-machine in folders beside
 this repository.
 
 A machine that is wrong in two ways may be refused for either: that is told, and is no fault.
@@ -27,7 +27,7 @@ def sh(d, *cmd):
 
 
 def in_blood(d):
-    shutil.copytree(HERE + '/../../state-machine-blood/machine', d + '/machine', ignore=shutil.ignore_patterns('*_tests.blood'))
+    shutil.copytree(HERE + '/../../blood-machine/machine', d + '/machine', ignore=shutil.ignore_patterns('*_tests.blood'))
     open(d + '/workspace.blood', 'w').write('Workspace { members: ["machine", "mut"] }\n')
     sh(d, 'blood', 'pkg', 'lock')
     sh(d, 'blood', 'build', 'mut', '-o', 'said')
@@ -35,11 +35,11 @@ def in_blood(d):
 
 
 def in_swift(d):
-    shutil.copytree(HERE + '/../../state-machine-swift/Sources/StateMachine', d + '/Sources/StateMachine')
+    shutil.copytree(HERE + '/../../swift-machine/Sources/SwiftMachine', d + '/Sources/SwiftMachine')
     open(d + '/Package.swift', 'w').write('''// swift-tools-version: 6.0
 import PackageDescription
 let package = Package(name: "alike", platforms: [.macOS(.v14)], targets: [
-  .target(name: "StateMachine"), .executableTarget(name: "said", dependencies: ["StateMachine"], path: "swift"),
+  .target(name: "SwiftMachine"), .executableTarget(name: "said", dependencies: ["SwiftMachine"], path: "swift"),
 ])
 ''')
     return told(sh(d, 'swift', 'run', 'said').stdout)
@@ -54,7 +54,7 @@ edition = "2024"
 name = "said"
 path = "rust/main.rs"
 [dependencies]
-state-machine = {{ path = "{HERE}/../../state-machine-rust" }}
+rust-machine = {{ path = "{HERE}/../../rust-machine" }}
 [profile.dev]
 debug = 0
 ''')

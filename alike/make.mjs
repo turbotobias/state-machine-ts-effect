@@ -493,7 +493,7 @@ const swift = (m, name) => {
     return `    case .${s}(${f.map((x) => (x.n === 'd0' ? 'let d0' : '_')).join(', ')}): [(d0, ${ev(e.n)})]`
   })
   const texts = (all) => `[${all.map((one) => `#"${JSON.stringify(one)}"#`).join(', ')}]`
-  return `import StateMachine
+  return `import SwiftMachine
 enum ${name}: ${m.saved ? 'Saved' : ''}Machine {
   static let proved = prove()
   enum Kind: String, Finite { case A, B }
@@ -608,7 +608,7 @@ const rust = (m) => {
   )
   const texts = (all) => `&[${all.map((one) => `r#"${JSON.stringify(one)}"#`).join(', ')}]`
   const kind = '#[derive(Clone, Debug, PartialEq, Finite)]\npub enum'
-  return `use state_machine::*;
+  return `use rust_machine::*;
 ${kind} Kind { A, B }
 ${kind} State { ${list(m.S)} }
 ${kind} Event { ${list(m.E)} }
@@ -707,8 +707,8 @@ ${names.map((n) => `        say<${n}.State, ${n}.Event, ${n}.Job, ${n}.Law>("${n
 fs.writeFileSync(
   `${out}/swift/main.swift`,
   `import Foundation
-@testable import StateMachine
-extension Finite { func \`is\`(_ name: String) -> Bool { StateMachine.name(of: self) == name } }
+@testable import SwiftMachine
+extension Finite { func \`is\`(_ name: String) -> Bool { SwiftMachine.name(of: self) == name } }
 func say<M: Machine>(_ name: String, _: M.Type) {
   do { print("@@\\(name) PROVED \\(try M.check(file: ""))") } catch { print("@@\\(name) REFUSED \\(error)") }
 }
@@ -719,8 +719,8 @@ fs.writeFileSync(
   `${out}/rust/main.rs`,
   `#![allow(warnings)]
 ${names.map((n) => `mod ${n};`).join('\n')}
-fn say<M: state_machine::Machine>(name: &str) {
-    match state_machine::run::check::<M>() {
+fn say<M: rust_machine::Machine>(name: &str) {
+    match rust_machine::run::check::<M>() {
         Ok(moves) => println!("@@{name} PROVED {moves}"),
         Err(why) => println!("@@{name} REFUSED {why}"),
     }

@@ -1,6 +1,6 @@
 {
-  "name": "@turbotobias/state-machine-ts-effect",
-  "version": "0.2.7",
+  "name": "@turbotobias/typescript-machine",
+  "version": "0.3.0",
   "description": "State machines in TypeScript, on Effect Schema, that cannot reach an unintended state: every event is tried in every state before one may run.",
   "keywords": [
     "cloudflare-d1",
@@ -14,7 +14,7 @@
     "typescript"
   ],
   "license": "Apache-2.0",
-  "repository": "github:turbotobias/state-machine-ts-effect",
+  "repository": "github:turbotobias/typescript-machine",
   "files": [
     "dist",
     "README.md",
@@ -40,11 +40,14 @@
     "dist": "node scripts/dist.mjs"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@cloudflare/workers-types": "5.20261210.1",
     "@effect/platform-node": "4.1.5",
     "@effect/tsgo": "0.76.2",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "@effect/vitest": "4.1.5",
     "@types/node": "26.6.5",
+    "alchemy": "2.0.0-beta.87",
     "effect": "4.1.5",
     "miniflare": "5.20261210.1",
     "oxfmt": "0.78.0",

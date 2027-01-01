@@ -166,7 +166,7 @@ export const live = (m, work, { from = m.start, hands = HANDS } = {}) => {
             asleep = true;
             set(undefined);
         },
-        /** Runs `see` after each change, and gives what ends that: `useSyncExternalStore(it.subscribe, () => it.state)`. */
+        /** Runs `see` after each change, and gives what ends that. */
         subscribe: (see) => {
             watch.add(see);
             return () => void watch.delete(see);

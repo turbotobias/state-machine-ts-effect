@@ -1,4 +1,4 @@
-# State machine for TypeScript and Effect
+# TypeScript Machine
 
 **Your compiler lets this through, but our state machine doesn’t.**
 
@@ -20,7 +20,7 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs `effect` 4.1.5 or a later 4.1, and nothing else. It runs in Node, Bun, Cloudflare Workers and the browser.
 
 ```bash
-pnpm add github:turbotobias/state-machine-ts-effect#v0.2.7
+pnpm add github:turbotobias/typescript-machine#v0.3.0
 ```
 
 This is the invitation on the card. A machine is its types and a few functions:
@@ -30,7 +30,7 @@ This is the invitation on the card. A machine is its types and a few functions:
 import * as Array from 'effect/Array'
 import * as Schema from 'effect/Schema'
 
-import * as machine from '@turbotobias/state-machine-ts-effect'
+import * as machine from '@turbotobias/typescript-machine'
 
 export const invite = machine.make({
   state: Schema.TaggedUnion({ New: {}, Sent: { until: machine.Due }, Accepted: {}, Expired: {} }),
@@ -113,7 +113,7 @@ In a page or a program, where it wakes by itself when its time comes:
 const it = machine.live(invite, (job) => (job._tag === 'Mail' ? mail() : welcome()))
 it.hear({ _tag: 'Send' }) // what comes of a job is an event too: hear it
 it.state // { _tag: 'Sent', until: … }
-useSyncExternalStore(it.subscribe, () => it.state) // in React; and `it.stop()` when it goes away
+it.stop() // when it goes away
 ```
 
 One step, for whoever keeps the state himself, in columns or a transaction of his own:
@@ -147,7 +147,7 @@ an event, that is what came of it, and the machine is told.
 
 ### A page that can not carry Effect
 
-It loads `@turbotobias/state-machine-ts-effect/live`, 1 kB, with `live`, `next` and what a machine needs of ids, turns and
+It loads `@turbotobias/typescript-machine/live`, 1 kB, with `live`, `next` and what a machine needs of ids, turns and
 times. The machine is a `Plain` one, and its test gives it the types: `machine.prove({ ...door, state, event, job })`.
 
 ## What is refused
@@ -183,8 +183,10 @@ caught. It has run in Cloudflare’s local runtime, and not yet on Cloudflare it
 ## More
 
 - [examples/order.ts](examples/order.ts): a seat, its hold and its payment, with a law for each way to lose money.
+- [examples/swap.ts](examples/swap.ts) and [cloud.ts](examples/cloud.ts): a search index is swapped for a new one, with Alchemy.
+- [examples/invite.page.ts](examples/invite.page.ts): the invitation in a page, with Effect UI.
 - [places/worker.ts](places/worker.ts): a Worker with D1 and a Durable Object.
-- The same for [Swift](https://github.com/turbotobias/state-machine-swift),
-  [Rust](https://github.com/turbotobias/state-machine-rust) and
-  [Blood](https://github.com/turbotobias/state-machine-blood), with the same tables.
+- The same for [Swift](https://github.com/turbotobias/swift-machine),
+  [Rust](https://github.com/turbotobias/rust-machine) and
+  [Blood](https://github.com/turbotobias/blood-machine), with the same tables.
 - [AGENTS.md](AGENTS.md): how to change this repository.

@@ -46,9 +46,9 @@ const held = (mark: Mark, look: string, all: (tried: Tried) => ReadonlyArray<unk
   copy: (one, each, name) => each(one, mark, name),
 })
 const HELD: Readonly<Record<string, Shape>> = {
-  'state-machine/Id': held('#', 'string', ({ ids }) => ids),
-  'state-machine/Turn': held('~', 'number', ({ turns }) => turns),
-  'state-machine/Due': held('@', 'number', () => [0]),
+  'typescript-machine/Id': held('#', 'string', ({ ids }) => ids),
+  'typescript-machine/Turn': held('~', 'number', ({ turns }) => turns),
+  'typescript-machine/Due': held('@', 'number', () => [0]),
 }
 const word = (is: SchemaAST.LiteralValue | null): Shape => ({
   ...held('', `${typeof is} (${globalThis.String(is)})`, () => [is]),

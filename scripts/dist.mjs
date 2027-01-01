@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 const HOME = join(import.meta.dirname, '..')
 const DIST = join(HOME, 'dist')
-const out = mkdtempSync(join(tmpdir(), 'state-machine-'))
+const out = mkdtempSync(join(tmpdir(), 'typescript-machine-'))
 const tsrs = join(HOME, 'node_modules/.bin/tsrs')
 execFileSync(tsrs, ['-p', 'tsconfig.build.json', '--outDir', out], { cwd: HOME, stdio: 'inherit' })
 for (const name of readdirSync(out)) {

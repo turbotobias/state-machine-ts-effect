@@ -14,8 +14,8 @@ python3 alike/alike.py 1 60     # random machines, judged here, in Blood and in 
 - **A check is never lost.** What refuses less than before needs the reason in the commit, and a new check comes with a fault
   in `break.py`.
 - The words of a move, the tables and the JSON are the same as in
-  [state-machine-blood](https://github.com/turbotobias/state-machine-blood) and
-  [state-machine-swift](https://github.com/turbotobias/state-machine-swift). Change them in all, or in none.
+  [blood-machine](https://github.com/turbotobias/blood-machine) and
+  [swift-machine](https://github.com/turbotobias/swift-machine). Change them in all, or in none.
 - It is public: no product's name, path, data or rule in code, tests, commits or issues.
 - A release: raise `version` in `package.json` and the tag in `README.md`, `pnpm dist`, all of the above, commit, tag `vX.Y.Z`,
   push both.

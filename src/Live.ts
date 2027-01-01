@@ -5,11 +5,11 @@
 import type * as Newtype from 'effect/Newtype'
 
 /** Says which one. In a machine it is the same as another, or not: `===`. */
-export interface Id extends Newtype.Newtype<'state-machine/Id', string> {}
+export interface Id extends Newtype.Newtype<'typescript-machine/Id', string> {}
 /** Says which came first. In a machine it is newer than another, or not: `newer`. */
-export interface Turn extends Newtype.Newtype<'state-machine/Turn', number> {}
+export interface Turn extends Newtype.Newtype<'typescript-machine/Turn', number> {}
 /** A time it waits for. A machine keeps it and hands it on. */
-export interface Due extends Newtype.Newtype<'state-machine/Due', number> {}
+export interface Due extends Newtype.Newtype<'typescript-machine/Due', number> {}
 
 /** What the proof puts in the place of an id, a turn or a time. Whoever looks into one is told of. */
 export class Sealed {
@@ -210,7 +210,7 @@ export const live = <S, E, J>(
       asleep = true
       set(undefined)
     },
-    /** Runs `see` after each change, and gives what ends that: `useSyncExternalStore(it.subscribe, () => it.state)`. */
+    /** Runs `see` after each change, and gives what ends that. */
     subscribe: (see: () => void) => {
       watch.add(see)
       return () => void watch.delete(see)

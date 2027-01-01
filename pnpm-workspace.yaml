@@ -5,3 +5,6 @@ onlyBuiltDependencies:
 # It only looks for its own binary, which the package for this machine has already.
 ignoredBuiltDependencies:
   - workerd
+# The one that goes with our Effect.
+overrides:
+  '@effect/sql-d1': 4.1.5

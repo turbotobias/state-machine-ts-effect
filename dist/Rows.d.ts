@@ -20,7 +20,7 @@ type Ask = readonly [sql: string, ...values: ReadonlyArray<Value>];
 type Said = ReadonlyArray<ReadonlyArray<unknown>>;
 /** Runs all of them in one transaction, in order, and gives the rows of each. They are all about that table. */
 type Run = (table: Table, all: ReadonlyArray<Ask>) => Effect.Effect<Said, Down>;
-declare const Rows_base: Context.ServiceClass<Rows, "state-machine/Rows", {
+declare const Rows_base: Context.ServiceClass<Rows, "typescript-machine/Rows", {
     readonly run: Run;
 }>;
 /** Where rows are. */

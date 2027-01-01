@@ -57,9 +57,9 @@ export const looks_at = (what: string) =>
 
 const opaque = <A>(identifier: string, is: (held: unknown) => held is A) =>
   Schema.declare(is, { identifier })
-export const Id = opaque<AnId>('state-machine/Id', is_id)
+export const Id = opaque<AnId>('typescript-machine/Id', is_id)
 export type Id = AnId
-export const Turn = opaque<ATurn>('state-machine/Turn', is_turn)
+export const Turn = opaque<ATurn>('typescript-machine/Turn', is_turn)
 export type Turn = ATurn
-export const Due = opaque<ADue>('state-machine/Due', is_due)
+export const Due = opaque<ADue>('typescript-machine/Due', is_due)
 export type Due = ADue

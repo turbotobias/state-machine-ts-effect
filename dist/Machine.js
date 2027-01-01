@@ -12,6 +12,6 @@ export const refuse = (message) => {
 export const wrong_of = (cause) => Schema.is(Wrong)(cause) ? cause : Wrong.make({ message: `it throws ${String(cause)}` });
 export const looks_at = (what) => refuse(`it looks at ${what}, and only what it is told may count`);
 const opaque = (identifier, is) => Schema.declare(is, { identifier });
-export const Id = opaque('state-machine/Id', is_id);
-export const Turn = opaque('state-machine/Turn', is_turn);
-export const Due = opaque('state-machine/Due', is_due);
+export const Id = opaque('typescript-machine/Id', is_id);
+export const Turn = opaque('typescript-machine/Turn', is_turn);
+export const Due = opaque('typescript-machine/Due', is_due);

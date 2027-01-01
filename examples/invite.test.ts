@@ -24,7 +24,7 @@ it.effect('the readme shows this machine', () =>
     const read = (name: string) => files.readFileString(`${import.meta.dirname}/${name}`)
     const machine = yield* read('invite.ts')
     const readme = yield* read('../README.md')
-    const name = '@turbotobias/state-machine-ts-effect'
+    const name = '@turbotobias/typescript-machine'
     expect(readme).toContain(String.replace('../src/index.ts', name)(machine))
   }).pipe(Effect.provide(NodeFileSystem.layer)),
 )
